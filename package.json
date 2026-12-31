@@ -1,0 +1,49 @@
+{
+  "author": "Ethan",
+  "build": {
+    "appId": "uk.wave.ai",
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "productName": "Wave AI",
+    "win": {
+      "icon": "assets/icon.ico",
+      "signAndEditExecutable": false,
+      "target": [
+        "nsis",
+        "zip"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "ethancoulthard4-code",
+        "repo": "Wave-AI",
+        "releaseType": "release"
+      }
+    ]
+  },
+  "description": "Wave AI — free-only multi-provider AI chat (Groq, Gemini, OpenRouter Free). Separate from Echo.",
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  },
+  "license": "MIT",
+  "main": "src/main.js",
+  "name": "wave-ai",
+  "scripts": {
+    "pack:win": "electron-builder --win nsis zip",
+    "start": "electron .",
+    "test": "node tests/router.test.mjs"
+  },
+  "version": "1.0.1",
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  }
+}
