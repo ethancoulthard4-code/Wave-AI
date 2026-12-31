@@ -17,8 +17,12 @@
       ]
     },
     "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true
+      "oneClick": true,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": false,
+      "differentialPackage": true,
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false
     },
     "publish": [
       {
@@ -27,9 +31,10 @@
         "repo": "Wave-AI",
         "releaseType": "release"
       }
-    ]
+    ],
+    "compression": "maximum"
   },
-  "description": "Wave AI — free-only multi-provider AI chat (Groq, Gemini, OpenRouter Free). Separate from Echo.",
+  "description": "Wave AI \u2014 free-only multi-provider AI chat (Groq, Gemini, OpenRouter Free). Separate from Echo.",
   "devDependencies": {
     "electron": "^33.2.1",
     "electron-builder": "^25.1.8"
@@ -42,7 +47,7 @@
     "start": "electron .",
     "test": "node tests/router.test.mjs"
   },
-  "version": "1.0.1",
+  "version": "1.0.2",
   "dependencies": {
     "electron-updater": "^6.8.11"
   }

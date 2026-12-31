@@ -33,15 +33,15 @@ assert.notEqual(liveContext(new Date('2026-12-30T23:49:33Z'), 'Europe/London'), 
 const { setupUpdater } = createRequire(import.meta.url)('../src/updater.js');
 assert.equal(setupUpdater({app:{isPackaged:false},dialog:{},getWindow:()=>null}).enabled,false);
 let handlers={}, downloaded=0, installed=0, checks=0;
-const fakeUpdater={on:(e,f)=>handlers[e]=f,downloadUpdate:async()=>downloaded++,quitAndInstall:()=>installed++,checkForUpdates:async()=>checks++};
+const fakeUpdater={on:(e,f)=>handlers[e]=f,downloadUpdate:async()=>downloaded++,quitAndInstall:(silent,force)=>{installed++;assert.equal(silent,true);assert.equal(force,true);},checkForUpdates:async()=>checks++};
 const fakeDialog={showMessageBox:async()=>({response:0})};
-const up=setupUpdater({app:{isPackaged:true},dialog:fakeDialog,getWindow:()=>({setProgressBar(){}}),autoUpdater:fakeUpdater});
-assert.equal(up.enabled,true); assert.equal(fakeUpdater.autoDownload,false); assert.equal(checks,1);
-await handlers['update-available']({version:'1.0.2'}); assert.equal(downloaded,1);
+const up=setupUpdater({app:{isPackaged:true},dialog:fakeDialog,getWindow:()=>({setProgressBar(){},webContents:{send(){}}}),autoUpdater:fakeUpdater});
+assert.equal(up.enabled,true); assert.equal(fakeUpdater.autoDownload,true); assert.equal(checks,0);
+assert.equal(handlers['update-available'],undefined); // silent download, no prompt
 await handlers['update-downloaded']({version:'1.0.2'}); assert.equal(installed,1);
 import { readFileSync } from 'node:fs';
 const pkg=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8'));
-assert.equal(pkg.version,'1.0.1'); assert.ok(pkg.dependencies['electron-updater']);
+assert.equal(pkg.version,'1.0.2'); assert.ok(pkg.dependencies['electron-updater']);
 assert.deepEqual(pkg.build.publish,[{provider:'github',owner:'ethancoulthard4-code',repo:'Wave-AI',releaseType:'release'}]);
 assert.ok(pkg.build.win.target.includes('nsis'));
 const wf=readFileSync(new URL('../.github/workflows/release.yml',import.meta.url),'utf8');

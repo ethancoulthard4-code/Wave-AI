@@ -111,3 +111,5 @@ window.wave.getConfig().then(cfg=>{
 $('#projectBtn').onclick=()=>{ if(!cur())return;
   const p=prompt('Project name for this chat (blank to remove):',cur().project||'');
   if(p===null)return; cur().project=p.trim(); save(); render(); };
+
+if (window.wave?.onUpdateProgress) window.wave.onUpdateProgress(p => { const el = document.querySelector('#updateLine'); if (el) el.textContent = p < 100 ? `Updating in background… ${p}%` : 'Update ready — restart to finish.'; });
