@@ -13,5 +13,6 @@ contextBridge.exposeInMainWorld('wave', {
   onUpdateStatus:cb=>ipcRenderer.on('update-status',(_e,s)=>cb(s)),
   checkUpdate: () => ipcRenderer.invoke('update:check'),
   transcribe: (audio, mime) => ipcRenderer.invoke('live:transcribe', { audio, mime }),
+  proxyHealth: () => ipcRenderer.invoke('proxy:health'),
   onUpdateProgress: cb => ipcRenderer.on('update-progress', (_e, pct) => cb(pct)),
 });
