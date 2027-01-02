@@ -1,6 +1,6 @@
-const { app, BrowserWindow, ipcMain, safeStorage, shell, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, safeStorage, shell, dialog, session } = require('electron');
 const fs = require('fs'); const path = require('path');
-const { routeChat, testProvider, PROVIDERS } = require('./router');
+const { routeChat, testProvider, transcribeGroq, PROVIDERS } = require('./router');
 const { withLiveContext } = require('./clock');
 const { setupUpdater } = require('./updater');
 let mainWin = null, updater = null;
@@ -33,6 +33,12 @@ app.whenReady().then(() => {
     backgroundColor: '#0b0f14', title: 'Wave AI',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false } });
   mainWin = win;
+  // Wave Live mic: allow only audio capture for our own window, deny everything else.
+  session.defaultSession.setPermissionRequestHandler((wc, permission, cb, details) => {
+    cb(permission === 'media' && (!details?.mediaTypes || details.mediaTypes.every(t => t === 'audio')));
+  });
+  session.defaultSession.setPermissionCheckHandler((wc, permission, origin, details) =>
+    permission === 'media' && (!details?.mediaType || details.mediaType === 'audio'));
   win.removeMenu(); win.loadFile(path.join(__dirname, 'index.html'));
   updater = setupUpdater({ app, dialog, getWindow: () => mainWin });
   win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
@@ -64,4 +70,14 @@ ipcMain.handle('open', (_e, url) => { if (/^https:\/\/(console\.groq\.com|aistud
 ipcMain.handle('update:check', async () => {
   if (!updater?.enabled) return { ok: false, message: 'Auto-update only works in the installed version (not the portable zip).' };
   updater.check(); return { ok: true, message: 'Checking for updates…' };
+});
+
+ipcMain.handle('live:transcribe', async (_e, { audio, mime }) => {
+  try {
+    const key = loadConfig().groq?.key;
+    const buf = Buffer.from(audio || []);
+    const text = await transcribeGroq(key, buf, mime || 'audio/webm',
+      (u, o) => fetch(u, { ...o, signal: AbortSignal.timeout(45000) }));
+    return { ok: true, text };
+  } catch (e) { return { ok: false, error: e.message }; }
 });

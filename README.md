@@ -1,4 +1,4 @@
-# Wave AI 1.0.1
+# Wave AI 1.2.0
 
 Free-only AI chat for Windows. **Completely separate from Echo** — it never uses Echo's Gemini key, Wave caps, Cloudflare or balance.
 
@@ -15,6 +15,16 @@ Free-only AI chat for Windows. **Completely separate from Echo** — it never us
    - Gemini: https://aistudio.google.com/apikey → Create API key (use a **new project**, not Echo's)
    - OpenRouter: https://openrouter.ai/keys → Create Key
 3. Paste keys, Save, chat. Keys are encrypted on your PC only (Windows DPAPI).
+
+## Wave Live voice mode (1.2.0)
+Tap **🎙 Wave Live** → Start talking. Animated orb/waveform, mute, interrupt
+(talk over Wave or tap Interrupt), End (or Esc). Speech recognition uses the
+browser voice if available, otherwise records and transcribes with free Groq
+Whisper (`whisper-large-v3-turbo`) using your Groq key. Replies come through
+the same free router (fastest first) and are spoken sentence-by-sentence in a
+female en-GB voice by default. The transcript is saved into the chat.
+Honest limit: turn-based, not a real-time audio model like Gemini Live — expect
+a short thinking pause, and headphones help stop Wave hearing herself.
 
 ## Features
 Chats + projects, Website-help mode (beginner step-by-step, complete files), HTML Preview + Export index.html, code copy buttons, attach text/code files, settings with provider status.

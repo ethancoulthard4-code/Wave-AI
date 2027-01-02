@@ -41,7 +41,7 @@ assert.equal(typeof handlers['update-available'],'function');
 await handlers['update-downloaded']({version:'1.0.2'}); assert.equal(installed,1);
 import { readFileSync } from 'node:fs';
 const pkg=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8'));
-assert.equal(pkg.version,'1.1.0'); assert.ok(pkg.dependencies['electron-updater']);
+assert.equal(pkg.version,'1.2.0'); assert.ok(pkg.dependencies['electron-updater']);
 assert.deepEqual(pkg.build.publish,[{provider:'github',owner:'ethancoulthard4-code',repo:'Wave-AI',releaseType:'release'}]);
 assert.ok(pkg.build.win.target.includes('nsis'));
 const wf=readFileSync(new URL('../.github/workflows/release.yml',import.meta.url),'utf8');
@@ -55,5 +55,46 @@ assert.match((await testProvider('gemini','bad','gemini-2.5-flash',async()=>({ok
 assert.equal((await testProvider('openrouter','k','openai/gpt-4o',async()=>{throw 0})).ok,false);
 assert.deepEqual(sanitizeMessages([{role:'assistant',content:'⚠️ old error'},{role:'user',content:' hi '},{role:'bogus',content:'x'}]),[{role:'user',content:'hi'}]);
 assert.match(friendlyError('groq',{status:429,message:'x'}),/free limit/);
-console.log('router+clock+updater tests: 30/30 pass');
+
+// 1.2.0 Wave Live: voice pick, speech chunks, barge-in, Whisper fallback
+const LC = createRequire(import.meta.url)('../src/live-core.js');
+const voices=[{name:'Microsoft Ryan Online (Natural) - English (United Kingdom)',lang:'en-GB'},
+ {name:'Microsoft Sonia Online (Natural) - English (United Kingdom)',lang:'en-GB'},
+ {name:'Microsoft Zira - English (United States)',lang:'en-US'}];
+assert.match(LC.pickVoice(voices).name,/Sonia/); // female en-GB default, not Ryan
+assert.match(LC.pickVoice([voices[0],voices[2]]).name,/Zira/); // female beats male en-GB
+assert.equal(LC.pickVoice([]),null);
+assert.deepEqual(LC.chunkForSpeech('Hello there. **How** are you? Fine!'),['Hello there.','How are you?','Fine!']);
+assert.match(LC.cleanForSpeech('Try this:\n```js\ncode()\n```'),/code in the chat/);
+assert.ok(!LC.cleanForSpeech('```js\nsecretCode()\n```').includes('secretCode'));
+assert.equal(LC.rmsLevel(new Uint8Array([128,128,128])),0);
+assert.ok(LC.rmsLevel(new Uint8Array([255,0,255,0]))>0.9);
+assert.equal(LC.bargeInReady(0.2,400,true),true);
+assert.equal(LC.bargeInReady(0.2,100,true),false); // too brief while speaking
+assert.equal(LC.bargeInReady(0.08,200,false),true);
+assert.deepEqual(orderFor([{role:'user',content:'make me a website'}],'live'),['groq','gemini','openrouter']);
+const { transcribeGroq, WHISPER_MODEL } = createRequire(import.meta.url)('../src/router.js');
+assert.equal(WHISPER_MODEL,'whisper-large-v3-turbo');
+let whisperReq=null;
+const wtext=await transcribeGroq('gsk_test',Buffer.from([1,2,3]),'audio/webm',async(url,opts)=>{
+  whisperReq={url,opts}; return {ok:true,json:async()=>({text:' hello wave '})};});
+assert.equal(wtext,'hello wave');
+assert.match(whisperReq.url,/api\.groq\.com\/openai\/v1\/audio\/transcriptions/);
+assert.equal(whisperReq.opts.headers.Authorization,'Bearer gsk_test');
+assert.equal(whisperReq.opts.body.get('model'),'whisper-large-v3-turbo');
+assert.equal(whisperReq.opts.body.get('file').name,'wave-live.webm');
+await assert.rejects(()=>transcribeGroq('',Buffer.from([1]),'audio/webm',async()=>{throw 0}),/No Groq key/);
+await assert.rejects(()=>transcribeGroq('k',Buffer.alloc(0),'audio/webm',async()=>{throw 0}),/No audio/);
+await assert.rejects(()=>transcribeGroq('k',Buffer.from([1]),'audio/webm',
+  async()=>({ok:false,status:429,json:async()=>({error:{message:'limit'}})})),/free limit/);
+const html=readFileSync(new URL('../src/index.html',import.meta.url),'utf8');
+for(const id of ['liveBtn','liveOverlay','liveOrb','liveWave','liveMute','liveInterrupt','liveEnd','liveStart'])
+  assert.ok(html.includes('id="'+id+'"'),id);
+assert.match(html,/turn-based voice \(not a real-time audio model/);
+const renderer=readFileSync(new URL('../src/renderer.js',import.meta.url),'utf8');
+assert.match(renderer,/SpeechRecognition/); assert.match(renderer,/window\.wave\.transcribe/);
+assert.match(renderer,/bargeInReady/); assert.match(renderer,/speechSynthesis\.cancel/);
+const main=readFileSync(new URL('../src/main.js',import.meta.url),'utf8');
+assert.match(main,/live:transcribe/); assert.match(main,/setPermissionRequestHandler/);
+console.log('router+clock+updater+live tests: 52/52 pass');
 

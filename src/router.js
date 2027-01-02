@@ -12,6 +12,7 @@ function isCodingTask(messages) {
 }
 function orderFor(messages, mode) {
   if (mode === 'website') return ['gemini', 'groq', 'openrouter'];
+  if (mode === 'live') return ['groq', 'gemini', 'openrouter']; // voice: fastest first
   return isCodingTask(messages) ? ['gemini', 'groq', 'openrouter'] : ['groq', 'gemini', 'openrouter'];
 }
 function assertFreeModel(provider, model) {
@@ -113,5 +114,27 @@ async function testProvider(id,key,model,fetchFn=fetch){
     return {ok:false,message:friendlyError(id,e)};
   }catch(e){ return {ok:false,message:'Could not reach '+PROVIDERS[id].label+' — check internet. ('+String(e.message).slice(0,120)+')'}; }
 }
-module.exports = { PROVIDERS, isCodingTask, orderFor, assertFreeModel, routeChat, testProvider, friendlyError, sanitizeMessages };
+// Wave Live fallback speech-to-text: Groq Whisper (free tier), key stays in main.
+// audio: Buffer/Uint8Array. Returns transcript text.
+const WHISPER_MODEL = 'whisper-large-v3-turbo';
+async function transcribeGroq(key, audio, mime = 'audio/webm', fetchFn = fetch, model = WHISPER_MODEL) {
+  if (!key) { const e = new Error('No Groq key saved — Live voice fallback needs a free Groq key (Settings).'); e.status = 401; throw e; }
+  const buf = Buffer.isBuffer(audio) ? audio : Buffer.from(audio || []);
+  if (!buf.length) throw new Error('No audio recorded — try speaking a bit louder/closer to the mic.');
+  if (buf.length > 25 * 1024 * 1024) throw new Error('Recording too long (25MB limit) — keep each turn under a couple of minutes.');
+  const ext = /mp4|m4a/.test(mime) ? 'm4a' : /ogg/.test(mime) ? 'ogg' : /wav/.test(mime) ? 'wav' : 'webm';
+  const form = new FormData();
+  form.append('file', new Blob([buf], { type: mime }), 'wave-live.' + ext);
+  form.append('model', model);
+  form.append('language', 'en');
+  form.append('response_format', 'json');
+  const r = await fetchFn('https://api.groq.com/openai/v1/audio/transcriptions',
+    { method: 'POST', headers: { Authorization: 'Bearer ' + key }, body: form });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(friendlyError('groq', { message: data?.error?.message || ('HTTP ' + r.status), status: r.status })); e.status = r.status; throw e; }
+  const text = String(data?.text || '').trim();
+  if (!text) throw new Error("I didn't catch that — try again a bit closer to the mic.");
+  return text;
+}
+module.exports = { PROVIDERS, isCodingTask, orderFor, assertFreeModel, routeChat, testProvider, friendlyError, sanitizeMessages, transcribeGroq, WHISPER_MODEL };
 
