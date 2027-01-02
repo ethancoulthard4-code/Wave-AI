@@ -63,7 +63,7 @@ $('#closeSettings').onclick = () => $('#settings').close();
 $('#saveSettings').onclick = async () => {
   const out={}; for(const id of ['groq','gemini','openrouter'])
     out[id]={key:$('#'+id+'Key').value, model:$('#'+id+'Model').value};
-  await window.wave.setConfig(out); $('#settings').close();
+  await window.wave.setConfig(out); $('#statusLine').textContent='Saved ✓ Tap Test on a provider to check it works, then close.'; const cfg2=await window.wave.getConfig(); document.querySelector('#setupBanner').style.display=Object.values(cfg2).some(c=>c.hasKey)?'none':'block';
 };
 document.querySelectorAll('[data-open]').forEach(a=>a.onclick=e=>{e.preventDefault();window.wave.open(a.dataset.open)});
 if(!chats.length) $('#new').onclick(); else render();
@@ -74,7 +74,7 @@ document.addEventListener('click', e=>{
   const code=pre.querySelector('code')?.textContent||'';
   if(e.target.classList.contains('preview')){
     const d=document.createElement('dialog'); d.style.cssText='width:min(1000px,94vw);height:82vh;padding:10px';
-    d.innerHTML='<div class="row" style="justify-content:space-between"><b>Website preview</b><button onclick="this.closest(\'dialog\').close()">Close</button></div>';
+    d.innerHTML='<div class="row" style="justify-content:space-between"><b>Website preview</b><button class="closePreview">Close</button></div>'; d.querySelector('.closePreview').onclick=()=>d.close();
     const f=document.createElement('iframe'); f.sandbox='allow-scripts'; f.style.cssText='width:100%;height:calc(100% - 50px);border:0;background:#fff;border-radius:10px';
     f.srcdoc=code; d.appendChild(f); document.body.appendChild(d); d.showModal();
   }
@@ -105,11 +105,21 @@ $('#debugToggle').onchange=e=>{localStorage.setItem('wave-debug',e.target.checke
 window.wave.getConfig().then(cfg=>{
   const any=Object.values(cfg).some(c=>c.hasKey);
   $('#statusLine').textContent='Status: '+Object.entries(cfg).map(([id,c])=>`${id} ${c.hasKey?'key saved ✓':'no key'}`).join(' · ');
-  if(!any && !localStorage.getItem('wave-onboarded')){ localStorage.setItem('wave-onboarded','1'); openSettings(); }
+  document.querySelector('#setupBanner').style.display=any?'none':'block'; if(!any) openSettings();
 });
 
 $('#projectBtn').onclick=()=>{ if(!cur())return;
-  const p=prompt('Project name for this chat (blank to remove):',cur().project||'');
-  if(p===null)return; cur().project=p.trim(); save(); render(); };
+  const p=window.prompt?null:null; const nameEl=document.querySelector('#input'); cur().project=cur().project?'':'Project';
+  save(); render(); };
 
 if (window.wave?.onUpdateProgress) window.wave.onUpdateProgress(p => { const el = document.querySelector('#updateLine'); if (el) el.textContent = p < 100 ? `Updating in background… ${p}%` : 'Update ready — restart to finish.'; });
+
+document.querySelector('#bannerSettings').onclick=openSettings;
+window.wave.version().then(v=>document.querySelector('#versionLine').textContent='Wave AI '+v);
+document.querySelectorAll('[data-test]').forEach(b=>b.onclick=async()=>{
+  const id=b.dataset.test, out=document.querySelector('#'+id+'Test');
+  out.textContent='Testing…'; b.disabled=true;
+  const res=await window.wave.testKey(id,document.querySelector('#'+id+'Key').value,document.querySelector('#'+id+'Model').value);
+  out.textContent=(res.ok?'✅ ':'⚠️ ')+res.message; b.disabled=false;
+});
+if(window.wave.onUpdateStatus) window.wave.onUpdateStatus(s=>{document.querySelector('#updateLine').textContent=s;});

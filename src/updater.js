@@ -1,6 +1,7 @@
 // Silent background updates: download automatically, only prompt to restart.
 function setupUpdater({ app, dialog, getWindow, autoUpdater }) {
   if (!app.isPackaged) return { enabled: false, reason: 'dev' };
+  if (process.env.PORTABLE_EXECUTABLE_DIR) return { enabled: false, reason: 'portable' };
   let updater = autoUpdater;
   if (!updater) {
     try { ({ autoUpdater: updater } = require('electron-updater')); }
@@ -20,7 +21,11 @@ function setupUpdater({ app, dialog, getWindow, autoUpdater }) {
     });
     if (r.response === 0) updater.quitAndInstall(true, true);
   });
-  updater.on('error', () => { const win = getWindow(); if (win) win.setProgressBar(-1); });
+  const send=s=>{const win=getWindow(); if(win) win.webContents.send('update-status',s);};
+  updater.on('checking-for-update',()=>send('Checking for updates…'));
+  updater.on('update-available',i=>send('Wave AI '+i.version+' downloading in background…'));
+  updater.on('update-not-available',()=>send('You are on the latest version ✓'));
+  updater.on('error', e => { const win = getWindow(); if (win) win.setProgressBar(-1); send('Update check failed — try again later.'); });
   const check = () => updater.checkForUpdates().catch(() => {});
   const first = setTimeout(check, 20000); if (first.unref) first.unref();
   const timer = setInterval(check, 4 * 60 * 60 * 1000);

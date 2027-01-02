@@ -37,13 +37,23 @@ const fakeUpdater={on:(e,f)=>handlers[e]=f,downloadUpdate:async()=>downloaded++,
 const fakeDialog={showMessageBox:async()=>({response:0})};
 const up=setupUpdater({app:{isPackaged:true},dialog:fakeDialog,getWindow:()=>({setProgressBar(){},webContents:{send(){}}}),autoUpdater:fakeUpdater});
 assert.equal(up.enabled,true); assert.equal(fakeUpdater.autoDownload,true); assert.equal(checks,0);
-assert.equal(handlers['update-available'],undefined); // silent download, no prompt
+assert.equal(typeof handlers['update-available'],'function');
 await handlers['update-downloaded']({version:'1.0.2'}); assert.equal(installed,1);
 import { readFileSync } from 'node:fs';
 const pkg=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8'));
-assert.equal(pkg.version,'1.0.2'); assert.ok(pkg.dependencies['electron-updater']);
+assert.equal(pkg.version,'1.1.0'); assert.ok(pkg.dependencies['electron-updater']);
 assert.deepEqual(pkg.build.publish,[{provider:'github',owner:'ethancoulthard4-code',repo:'Wave-AI',releaseType:'release'}]);
 assert.ok(pkg.build.win.target.includes('nsis'));
 const wf=readFileSync(new URL('../.github/workflows/release.yml',import.meta.url),'utf8');
 assert.match(wf,/windows-latest/); assert.match(wf,/electron-builder --win nsis zip --publish always/);
-console.log('router+clock+updater tests: 24/24 pass');
+
+// 1.1.0: key testing, sanitize, friendly errors
+const { testProvider, sanitizeMessages, friendlyError } = createRequire(import.meta.url)('../src/router.js');
+assert.equal((await testProvider('groq','',null,async()=>{throw 0})).ok,false);
+assert.match((await testProvider('groq','k','openai/gpt-oss-120b',async()=>({ok:true,json:async()=>({data:[{id:'openai/gpt-oss-120b'}]})}))).message,/works/);
+assert.match((await testProvider('gemini','bad','gemini-2.5-flash',async()=>({ok:false,status:403,json:async()=>({error:{message:'bad key'}})}))).message,/rejected/);
+assert.equal((await testProvider('openrouter','k','openai/gpt-4o',async()=>{throw 0})).ok,false);
+assert.deepEqual(sanitizeMessages([{role:'assistant',content:'⚠️ old error'},{role:'user',content:' hi '},{role:'bogus',content:'x'}]),[{role:'user',content:'hi'}]);
+assert.match(friendlyError('groq',{status:429,message:'x'}),/free limit/);
+console.log('router+clock+updater tests: 30/30 pass');
+

@@ -1,6 +1,6 @@
 const { app, BrowserWindow, ipcMain, safeStorage, shell, dialog } = require('electron');
 const fs = require('fs'); const path = require('path');
-const { routeChat, PROVIDERS } = require('./router');
+const { routeChat, testProvider, PROVIDERS } = require('./router');
 const { withLiveContext } = require('./clock');
 const { setupUpdater } = require('./updater');
 let mainWin = null, updater = null;
@@ -25,6 +25,9 @@ function saveConfig(cfg) {
   }
   fs.writeFileSync(cfgPath(), JSON.stringify(raw, null, 2));
 }
+if(!app.requestSingleInstanceLock()) app.quit();
+app.on('second-instance',()=>{ if(mainWin){ if(mainWin.isMinimized())mainWin.restore(); mainWin.focus(); }});
+app.on('window-all-closed',()=>app.quit());
 app.whenReady().then(() => {
   const win = new BrowserWindow({ width: 1180, height: 800, minWidth: 760, minHeight: 560,
     backgroundColor: '#0b0f14', title: 'Wave AI',
@@ -52,7 +55,12 @@ ipcMain.handle('chat', async (_e, { messages, mode }) => {
   try { return { ok: true, ...(await routeChat({ messages: withLiveContext(messages), mode, config: loadConfig() })) }; }
   catch (e) { return { ok: false, error: e.message, attempts: e.attempts || [] }; }
 });
-ipcMain.handle('open', (_e, url) => { if (/^https:\/\//.test(url)) shell.openExternal(url); });
+ipcMain.handle('config:test', async (_e,{id,key,model})=>{
+  const saved=loadConfig()[id]||{};
+  return testProvider(id,(key&&key.trim())||saved.key,model||saved.model);
+});
+ipcMain.handle('app:version',()=>app.getVersion());
+ipcMain.handle('open', (_e, url) => { if (/^https:\/\/(console\.groq\.com|aistudio\.google\.com|openrouter\.ai|github\.com)\//.test(url)) shell.openExternal(url); });
 ipcMain.handle('update:check', async () => {
   if (!updater?.enabled) return { ok: false, message: 'Auto-update only works in the installed version (not the portable zip).' };
   updater.check(); return { ok: true, message: 'Checking for updates…' };

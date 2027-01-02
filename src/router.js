@@ -34,8 +34,13 @@ async function callProvider(id, key, model, messages, fetchFn) {
     { 'HTTP-Referer': 'https://echochatuk.pages.dev', 'X-Title': 'Wave AI' });
   if (id === 'gemini') {
     const system = messages.filter(m => m.role === 'system').map(m => m.content).join('\n');
-    const contents = messages.filter(m => m.role !== 'system').map(m => ({
-      role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
+    const contents = [];
+    for (const m of messages.filter(m => m.role !== 'system')) {
+      const role = m.role === 'assistant' ? 'model' : 'user';
+      if (contents.length && contents[contents.length-1].role === role) contents[contents.length-1].parts[0].text += '\n\n' + m.content;
+      else contents.push({ role, parts: [{ text: m.content }] });
+    }
+    while (contents.length && contents[0].role === 'model') contents.shift();
     const r = await fetchFn(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
       { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
         body: JSON.stringify({ contents, ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}) }) });
@@ -48,7 +53,8 @@ async function callProvider(id, key, model, messages, fetchFn) {
   throw new Error('Unknown provider');
 }
 // keys/models: {groq:{key,model},...}; seamless handoff: same history to next provider on any failure.
-async function routeChat({ messages, mode, config, fetchFn = fetch, timeoutMs = 60000 }) {
+async function routeChat({ messages: rawMessages, mode, config, fetchFn = fetch, timeoutMs = 60000 }) {
+  const messages = sanitizeMessages(rawMessages);
   const order = orderFor(messages, mode);
   const attempts = [];
   for (const id of order) {
@@ -64,8 +70,48 @@ async function routeChat({ messages, mode, config, fetchFn = fetch, timeoutMs = 
   }
   const configured = order.some(id => config[id]?.key);
   const err = new Error(configured
-    ? 'All free providers failed or hit their free limits. Details: ' + attempts.filter(a => a.error).map(a => `${PROVIDERS[a.id].label}: ${a.error}`).join(' | ')
+    ? 'All free providers failed or hit their free limits. Details: ' + attempts.filter(a => a.error).map(a => friendlyError(a.id,{message:a.error,status:a.status})).join(' | ')
     : 'No API keys added yet. Open Settings and add at least one free key (Groq or Gemini).');
   err.attempts = attempts; throw err;
 }
-module.exports = { PROVIDERS, isCodingTask, orderFor, assertFreeModel, routeChat };
+
+function friendlyError(id,e){
+  const s=e.status||0, m=String(e.message||e);
+  if(s===401||s===403) return PROVIDERS[id].label+' key was rejected — check you pasted the whole key (Settings → Test).';
+  if(s===429) return PROVIDERS[id].label+' free limit hit for now.';
+  if(s===404||/model/i.test(m)) return PROVIDERS[id].label+' model not found — reset the model box to the default in Settings.';
+  if(/timeout|aborted/i.test(m)) return PROVIDERS[id].label+' timed out.';
+  return PROVIDERS[id].label+': '+m.slice(0,220);
+}
+function sanitizeMessages(messages){
+  const out=[]; let chars=0;
+  for(const m of [...(messages||[])].reverse()){
+    if(!m||!['system','user','assistant'].includes(m.role)) continue;
+    const content=String(m.content||'').trim(); if(!content) continue;
+    if(m.role==='assistant'&&content.startsWith('⚠️')) continue; // old error bubbles never re-sent
+    if(m.role!=='system'){ chars+=content.length; if(chars>60000) continue; }
+    out.unshift({role:m.role,content});
+  }
+  return out;
+}
+// Validate a key WITHOUT sending a chat (no quota burn): models/auth endpoints.
+async function testProvider(id,key,model,fetchFn=fetch){
+  if(!PROVIDERS[id]) return {ok:false,message:'Unknown provider'};
+  if(!key) return {ok:false,message:'No key pasted/saved yet.'};
+  model=model||PROVIDERS[id].defaultModel;
+  try{ assertFreeModel(id,model); }catch(e){ return {ok:false,message:e.message}; }
+  const timed=(u,o={})=>fetchFn(u,{...o,signal:AbortSignal.timeout(15000)});
+  try{
+    let r,data;
+    if(id==='groq'){ r=await timed('https://api.groq.com/openai/v1/models',{headers:{Authorization:'Bearer '+key}}); data=await r.json().catch(()=>({}));
+      if(r.ok){ const ids=(data.data||[]).map(x=>x.id); return {ok:true,message:ids.includes(model)?'Groq key works ✓ model found':'Groq key works ✓ (model "'+model+'" not in list — check spelling)'}; } }
+    else if(id==='openrouter'){ r=await timed('https://openrouter.ai/api/v1/auth/key',{headers:{Authorization:'Bearer '+key}}); data=await r.json().catch(()=>({}));
+      if(r.ok) return {ok:true,message:'OpenRouter key works ✓ free models only'}; }
+    else { r=await timed('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model),{headers:{'x-goog-api-key':key}}); data=await r.json().catch(()=>({}));
+      if(r.ok) return {ok:true,message:'Gemini key works ✓ model found'}; }
+    const e=new Error(data?.error?.message||('HTTP '+r.status)); e.status=r.status;
+    return {ok:false,message:friendlyError(id,e)};
+  }catch(e){ return {ok:false,message:'Could not reach '+PROVIDERS[id].label+' — check internet. ('+String(e.message).slice(0,120)+')'}; }
+}
+module.exports = { PROVIDERS, isCodingTask, orderFor, assertFreeModel, routeChat, testProvider, friendlyError, sanitizeMessages };
+
