@@ -1,7 +1,8 @@
 const { app, BrowserWindow, ipcMain, safeStorage, shell, dialog, session } = require('electron');
 const fs = require('fs'); const path = require('path');
-const { routeChat, testProvider, transcribeGroq, PROVIDERS, KEY_PROVIDERS } = require('./router');
+const { routeChat, testProvider, transcribeGroq, PROVIDERS, KEY_PROVIDERS, accessMode } = require('./router');
 const { echoLogin, echoLogin2fa, echoLogout, ECHO_CAPS } = require('./echo');
+const { proxyHealth, PROXY_BASE } = require('./proxy');
 const { withLiveContext } = require('./clock');
 const { setupUpdater } = require('./updater');
 let mainWin = null, updater = null;
@@ -58,7 +59,13 @@ ipcMain.handle('config:get', () => { // keys/cookie never sent back, only presen
   const c = loadConfig();
   const out = Object.fromEntries(KEY_PROVIDERS.map(id => [id, { hasKey: !!c[id].key, model: c[id].model }]));
   out.echo = { signedIn: !!c.echo.cookie, username: c.echo.username, enabled: c.echo.enabled, caps: ECHO_CAPS };
+  out.access = accessMode(c);
+  out.proxy = { url: PROXY_BASE };
   return out;
+});
+ipcMain.handle('proxy:health', async () => {
+  try { return { ok: true, ...(await proxyHealth((u, o) => fetch(u, { ...o, signal: AbortSignal.timeout(8000) }))) }; }
+  catch (e) { return { ok: false, error: e.message }; }
 });
 let pendingEchoChallenge = ''; // 2FA challenge stays in main, never in renderer storage
 ipcMain.handle('echo:login', async (_e, { username, password }) => {

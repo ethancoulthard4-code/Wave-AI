@@ -25,7 +25,7 @@ function render(){
   const c = cur(); $('#title').textContent = c?.title || 'New chat';
   $('#msgs').innerHTML = (c?.messages||[]).map(m=>
     `<div class="msg ${m.role==='user'?'user':'ai'}">${renderText(m.content)}${m.meta&&localStorage.getItem('wave-debug')==='1'?`<div class="meta">${esc(m.meta)}</div>`:''}</div>`).join('')
-    || '<div class="msg ai">Hi, I\'m Wave. Sign in with Echo in Settings for instant setup (or add a free Groq/Gemini key), then ask me anything — or turn on Website-help mode and tell me what site you want to make.</div>';
+    || '<div class="msg ai">Hi, I\'m Wave. Ask me anything — or turn on Website-help mode and tell me what site you want to make. For higher limits, sign in with Echo or add your own free key in Settings.</div>';
   document.querySelectorAll('.copy').forEach(b=>b.onclick=()=>{navigator.clipboard.writeText(b.nextElementSibling.textContent);b.textContent='Copied!';setTimeout(()=>b.textContent='Copy',1200)});
   $('#msgs').scrollTop = $('#msgs').scrollHeight;
 }
@@ -51,13 +51,16 @@ $('#input').onkeydown = e => { if(e.key==='Enter' && !e.shiftKey){e.preventDefau
 async function refreshEchoUI(){
   const cfg = await window.wave.getConfig(); const e = cfg.echo || {};
   const anyKey = ['groq','gemini','openrouter'].some(id=>cfg[id]?.hasKey);
-  document.querySelector('#setupBanner').style.display = (e.signedIn || anyKey) ? 'none' : 'block';
+  const modeLabel = cfg.access?.label || 'Free Built-in Mode';
+  const modeLine = document.querySelector('#modeLine'); if(modeLine) modeLine.textContent = modeLabel;
+  const accessLine = document.querySelector('#accessModeLine'); if(accessLine) accessLine.textContent = 'Active mode: ' + modeLabel;
+  document.querySelector('#setupBanner').style.display = 'none';
   document.querySelector('#echoLine').textContent = e.signedIn
-    ? 'Echo: signed in as ' + (e.username||'you') + (e.enabled===false ? ' (Echo Wave off)' : ' · Wave ready, caps apply')
-    : 'Sign in with Echo for instant setup, or add your own free keys.';
+    ? 'Echo: signed in as ' + (e.username||'you') + (e.enabled===false ? ' (Echo Wave off)' : ' · higher limits')
+    : (anyKey ? 'Using your own keys. Sign in with Echo for higher limits.' : 'Free built-in mode. Sign in with Echo for higher limits.');
   document.querySelector('#echoStatus').textContent = e.signedIn
     ? 'Signed in to Echo as ' + (e.username||'you') + ' ✓ Caps: 50/day (200 admin), 6/minute.'
-    : 'Not signed in to Echo.';
+    : 'Not signed in to Echo. Wave still works in free built-in mode.';
   document.querySelector('#echoLoginForm').style.display = e.signedIn ? 'none' : 'block';
   document.querySelector('#echoSignedIn').style.display = e.signedIn ? 'block' : 'none';
   document.querySelector('#echoEnabled').checked = e.enabled !== false;
@@ -118,10 +121,9 @@ $('#attach').onchange=async e=>{
 $('#debugToggle').checked = localStorage.getItem('wave-debug')==='1';
 $('#debugToggle').onchange=e=>{localStorage.setItem('wave-debug',e.target.checked?'1':'0');render()};
 refreshEchoUI().then(cfg=>{
-  const any=['groq','gemini','openrouter'].some(id=>cfg[id]?.hasKey) || cfg.echo?.signedIn;
-  $('#statusLine').textContent='Status: '+['groq','gemini','openrouter'].map(id=>`${id} ${cfg[id]?.hasKey?'key saved ✓':'no key'}`).join(' · ')
+  $('#statusLine').textContent='Status: '+(cfg.access?.label||'Free Built-in Mode')+' · '
+    + ['groq','gemini','openrouter'].map(id=>`${id} ${cfg[id]?.hasKey?'key saved ✓':'no key'}`).join(' · ')
     + ' · echo ' + (cfg.echo?.signedIn ? 'signed in ✓' : 'not signed in');
-  if(!any) openSettings();
 });
 document.querySelector('#bannerEcho').onclick=async()=>{ await openSettings(); document.querySelector('#echoUsername').focus(); };
 document.querySelector('#echoLoginBtn').onclick=async()=>{
@@ -342,7 +344,6 @@ function levelLoop(){
 }
 async function startLive(){
   const cfg=await window.wave.getConfig();
-  if(!Object.values(cfg).some(c=>c.hasKey)){ caption('Add a free Groq or Gemini key in Settings first — Live needs one to answer (Groq also powers the Whisper fallback).'); openSettings(); return; }
   try{
     live.stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
   }catch(e){
@@ -358,7 +359,7 @@ async function startLive(){
   }catch{}
   const srOk=startRecognition();
   setState('listening', srOk?'Listening… just talk':'Listening… just talk (Whisper)');
-  if(!cfg.groq.hasKey&&!srOk) caption('⚠️ No browser speech recognition here and no Groq key for Whisper — add a free Groq key in Settings to talk.');
+  if(!cfg.groq?.hasKey&&!srOk) caption('⚠️ No browser speech recognition here and no Groq key for Whisper — add a free Groq key in Settings to talk. Typed chat still works.');
   levelLoop();
 }
 function endLive(){

@@ -1,14 +1,19 @@
 import assert from 'node:assert';
 import { createRequire } from 'node:module';
-const { routeChat, orderFor, assertFreeModel } = createRequire(import.meta.url)('../src/router.js');
+const { routeChat, orderFor, assertFreeModel, accessMode } = createRequire(import.meta.url)('../src/router.js');
 const cfg = { groq:{key:'g'}, gemini:{key:'m'}, openrouter:{key:'o'} };
 const ok = text => async () => ({ ok:true, json: async()=>({choices:[{message:{content:text}}],candidates:[{content:{parts:[{text}]}}]}) });
 const fail = status => async () => ({ ok:false, status, json: async()=>({error:{message:'limit'}}) });
-// quick -> Groq first
-assert.deepEqual(orderFor([{role:'user',content:'hi'}],'normal'), ['groq','gemini','openrouter']);
+// own keys, quick -> Groq first
+assert.deepEqual(orderFor([{role:'user',content:'hi'}],'normal',cfg), ['groq','gemini','openrouter']);
 // coding/website -> Gemini first
-assert.deepEqual(orderFor([{role:'user',content:'make me a website'}],'normal')[0], 'gemini');
-assert.deepEqual(orderFor([{role:'user',content:'hi'}],'website')[0], 'gemini');
+assert.deepEqual(orderFor([{role:'user',content:'make me a website'}],'normal',cfg)[0], 'gemini');
+assert.deepEqual(orderFor([{role:'user',content:'hi'}],'website',cfg)[0], 'gemini');
+// default out-of-the-box -> free proxy only
+assert.deepEqual(orderFor([{role:'user',content:'hi'}],'normal'), ['proxy']);
+assert.deepEqual(orderFor([{role:'user',content:'hi'}],'live'), ['proxy']);
+assert.equal(accessMode({}).label, 'Free Built-in Mode');
+assert.equal(accessMode(cfg).label, 'Custom Keys');
 // 429 handoff with history intact
 let seen=[];
 const fetchFn = async (url,opts)=>{ seen.push(url); return url.includes('groq') ? fail(429)() : ok('from gemini')(); };
@@ -17,8 +22,15 @@ assert.equal(r.provider,'gemini'); assert.equal(r.switched,true); assert.equal(s
 // paid OpenRouter model blocked
 assert.throws(()=>assertFreeModel('openrouter','openai/gpt-4o'));
 assertFreeModel('openrouter','x/y:free'); assertFreeModel('openrouter','openrouter/free');
-// no keys -> clear error, no provider called
-await assert.rejects(()=>routeChat({messages:[{role:'user',content:'hi'}],mode:'normal',config:{},fetchFn:async()=>{throw new Error('must not call')}}),/Sign in with Echo/);
+// no keys / no Echo -> free proxy, not a Settings wall
+let proxySeen=[];
+const proxyOk=async(url,opts)=>{ proxySeen.push({url,body:JSON.parse(opts.body)});
+  return {ok:true,status:200,json:async()=>({choices:[{message:{role:'assistant',content:'proxy hi'}}],usage:{remaining_today:59,limit_today:60}})}; };
+const pr=await routeChat({messages:[{role:'user',content:'hi'}],mode:'normal',config:{},fetchFn:proxyOk});
+assert.equal(pr.provider,'proxy'); assert.equal(pr.text,'proxy hi'); assert.equal(pr.providerLabel,'Free Built-in Mode');
+assert.match(proxySeen[0].url,/wave-ai-proxy\.echochatuk\.workers\.dev\/v1\/chat\/completions/);
+assert.equal(proxySeen[0].body.mode,'quick');
+assert.ok(!/groq|gemini|openrouter/i.test(pr.text+pr.providerLabel));
 // live clock context (1.0.1): fresh per message, merged into system, original untouched
 const { liveContext, withLiveContext } = createRequire(import.meta.url)('../src/clock.js');
 const fixed = new Date('2026-12-30T23:49:32Z');
@@ -41,7 +53,7 @@ assert.equal(typeof handlers['update-available'],'function');
 await handlers['update-downloaded']({version:'1.0.2'}); assert.equal(installed,1);
 import { readFileSync } from 'node:fs';
 const pkg=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8'));
-assert.equal(pkg.version,'1.4.0'); assert.ok(pkg.dependencies['electron-updater']);
+assert.equal(pkg.version,'1.5.0'); assert.ok(pkg.dependencies['electron-updater']);
 assert.deepEqual(pkg.build.publish,[{provider:'github',owner:'ethancoulthard4-code',repo:'Wave-AI',releaseType:'release'}]);
 assert.ok(pkg.build.win.target.includes('nsis'));
 const wf=readFileSync(new URL('../.github/workflows/release.yml',import.meta.url),'utf8');
@@ -72,7 +84,8 @@ assert.ok(LC.rmsLevel(new Uint8Array([255,0,255,0]))>0.9);
 assert.equal(LC.bargeInReady(0.2,400,true),true);
 assert.equal(LC.bargeInReady(0.2,100,true),false); // too brief while speaking
 assert.equal(LC.bargeInReady(0.08,200,false),true);
-assert.deepEqual(orderFor([{role:'user',content:'make me a website'}],'live'),['groq','gemini','openrouter']);
+assert.deepEqual(orderFor([{role:'user',content:'make me a website'}],'live',cfg),['groq','gemini','openrouter']);
+assert.deepEqual(orderFor([{role:'user',content:'make me a website'}],'live'),['proxy']);
 const { transcribeGroq, WHISPER_MODEL } = createRequire(import.meta.url)('../src/router.js');
 assert.equal(WHISPER_MODEL,'whisper-large-v3-turbo');
 let whisperReq=null;
@@ -127,20 +140,21 @@ await assert.rejects(()=>echoMod.echoWaveChat('echo_session=x',[{role:'user',con
   async()=>({ok:false,status:401,headers:{},json:async()=>({error:'Log in first.'})})),/session expired/);
 await assert.rejects(()=>echoMod.echoWaveChat('echo_session=x',[{role:'user',content:'x'.repeat(2001)}],
   async()=>{throw new Error('must not call')}),/too long for Echo/);
-// order: normal Echo first when signed in; coding/live own keys first, Echo fallback
+// order: Echo first when signed in, then own keys, then free proxy
 const echoCfg={echo:{cookie:'echo_session=tok',enabled:true},groq:{key:'g'},gemini:{key:'m'},openrouter:{key:'o'}};
-assert.deepEqual(orderFor([{role:'user',content:'hi'}],'normal',echoCfg),['echo','groq','gemini','openrouter']);
-assert.deepEqual(orderFor([{role:'user',content:'make me a website'}],'normal',echoCfg),['gemini','groq','openrouter','echo']);
-assert.deepEqual(orderFor([{role:'user',content:'hi'}],'live',echoCfg),['groq','gemini','openrouter','echo']);
-assert.deepEqual(orderFor([{role:'user',content:'hi'}],'normal',{echo:{cookie:'c',enabled:false}}),['groq','gemini','openrouter']);
+assert.deepEqual(orderFor([{role:'user',content:'hi'}],'normal',echoCfg),['echo','groq','gemini','openrouter','proxy']);
+assert.deepEqual(orderFor([{role:'user',content:'make me a website'}],'normal',echoCfg),['echo','gemini','groq','openrouter','proxy']);
+assert.deepEqual(orderFor([{role:'user',content:'hi'}],'live',echoCfg),['echo','groq','gemini','openrouter','proxy']);
+assert.deepEqual(orderFor([{role:'user',content:'hi'}],'normal',{echo:{cookie:'c',enabled:false}}),['proxy']);
+assert.equal(accessMode(echoCfg).label, 'Echo Account (Higher Limits)');
 // Echo quota -> silent switch to own Groq key, history intact
-const quotaFetch=async(url)=> url.includes('echochatuk')
+const quotaFetch=async(url)=> url.includes('/api/wave/chat')
   ? {ok:true,status:200,headers:{},json:async()=>({mode:'offline',reason:'user_quota',dailyLimit:50})}
   : ok('groq fallback')();
 const qr=await routeChat({messages:[{role:'user',content:'hi'}],mode:'normal',config:echoCfg,fetchFn:quotaFetch});
 assert.equal(qr.provider,'groq'); assert.equal(qr.text,'groq fallback'); assert.equal(qr.switched,true);
 // Echo safety reply is returned, never bypassed via own keys
-const safeFetch=async(url)=> url.includes('echochatuk')
+const safeFetch=async(url)=> url.includes('/api/wave/chat')
   ? {ok:true,status:200,headers:{},json:async()=>({mode:'offline',reason:'safety',reply:"I can't help with that one."})}
   : ok('bypass')();
 const sr=await routeChat({messages:[{role:'user',content:'bad'}],mode:'normal',config:echoCfg,fetchFn:safeFetch});
@@ -149,7 +163,8 @@ assert.equal(sr.provider,'echo'); assert.match(sr.text,/can't help/);
 const er=await routeChat({messages:[{role:'user',content:'hi'}],mode:'normal',config:{echo:{cookie:'echo_session=tok'}},
   fetchFn:async()=>({ok:true,status:200,headers:{},json:async()=>({mode:'gemini',reply:'only echo'})})});
 assert.equal(er.text,'only echo');
-await assert.rejects(()=>routeChat({messages:[{role:'user',content:'hi'}],mode:'normal',config:{},fetchFn:async()=>{throw 0}}),/Sign in with Echo/);
+await assert.rejects(()=>routeChat({messages:[{role:'user',content:'hi'}],mode:'normal',config:{},
+  fetchFn:async()=>({ok:false,status:429,json:async()=>({error:'slow down',code:'RATE_LIMIT'})})}),/Sign in with Echo/);
 for(const id of ['echoUsername','echoPassword','echoLoginBtn','echo2faBtn','echoLogoutBtn','echoEnabled','bannerEcho'])
   assert.ok(html.includes('id="'+id+'"'),id);
 assert.match(html,/never accesses your Echo chats, friends or profile/);
@@ -158,5 +173,85 @@ assert.ok(!/passwordEnc|echo.*password.*saveConfig/i.test(main)); // password ne
 const echoSrc=readFileSync(new URL('../src/echo.js',import.meta.url),'utf8');
 assert.ok(!/api\/(chats|friends|me|people|sync)/.test(echoSrc));
 assert.ok(!/AIza|GEMINI_API_KEY|gsk_/.test(echoSrc)); // no embedded secrets
-console.log('router+clock+updater+live+echo tests: 84/84 pass');
+
+// 1.5.0 free built-in proxy: default mode, priority/fallback, 429, Live, no provider labels
+const proxyMod = createRequire(import.meta.url)('../src/proxy.js');
+assert.equal(proxyMod.PROXY_BASE, 'https://wave-ai-proxy.echochatuk.workers.dev');
+assert.equal(proxyMod.proxyModeFor('normal', false), 'quick');
+assert.equal(proxyMod.proxyModeFor('website', false), 'coding');
+assert.equal(proxyMod.proxyModeFor('live', false), 'live');
+assert.equal(proxyMod.proxyModeFor('normal', true), 'coding');
+const health = await proxyMod.proxyHealth(async (url) => {
+  assert.match(url, /\/health$/);
+  return { ok:true, status:200, json:async()=>({ ok:true, providers:{ groq:true, gemini:false, openrouter:true },
+    limits:{ perIpPerMinute:12, perIpPerDay:60, globalPerDay:1000 } }) };
+});
+assert.equal(health.ok, true); assert.equal(health.limits.perIpPerDay, 60);
+assert.equal(health.providers, undefined); // UI never receives upstream provider flags
+
+// coding / website / live map onto the proxy contract
+let modeBodies=[];
+const modeFetch=async(url,opts)=>{ modeBodies.push(JSON.parse(opts.body).mode);
+  return {ok:true,status:200,json:async()=>({choices:[{message:{content:'ok'}}]})}; };
+await routeChat({messages:[{role:'user',content:'make me a website'}],mode:'normal',config:{},fetchFn:modeFetch});
+await routeChat({messages:[{role:'user',content:'hi'}],mode:'website',config:{},fetchFn:modeFetch});
+await routeChat({messages:[{role:'user',content:'hi'}],mode:'live',config:{},fetchFn:modeFetch});
+assert.deepEqual(modeBodies, ['coding','coding','live']);
+
+// own keys never call the proxy
+let keyUrls=[];
+const keysOnly=await routeChat({messages:[{role:'user',content:'hello'}],mode:'normal',config:cfg,
+  fetchFn:async(url)=>{ keyUrls.push(url); return ok('from groq')(); }});
+assert.equal(keysOnly.provider,'groq');
+assert.ok(keyUrls.every(u=>!u.includes('workers.dev')));
+
+// Echo quota + no own keys -> free proxy fallback
+const echoThenProxy=await routeChat({messages:[{role:'user',content:'hi'}],mode:'normal',
+  config:{echo:{cookie:'echo_session=tok',enabled:true}},
+  fetchFn:async(url)=> url.includes('/api/wave/chat')
+    ? {ok:true,status:200,headers:{},json:async()=>({mode:'offline',reason:'user_quota'})}
+    : {ok:true,status:200,json:async()=>({choices:[{message:{content:'proxy fallback'}}]})}});
+assert.equal(echoThenProxy.provider,'proxy'); assert.equal(echoThenProxy.text,'proxy fallback'); assert.equal(echoThenProxy.switched,true);
+
+// Echo fail + own key fail -> proxy
+const echoKeyProxy=await routeChat({messages:[{role:'user',content:'hi'}],mode:'normal',config:echoCfg,
+  fetchFn:async(url)=>{
+    if(url.includes('/api/wave/chat')) return {ok:true,status:200,headers:{},json:async()=>({mode:'offline',reason:'throttled'})};
+    if(url.includes('workers.dev')) return {ok:true,status:200,json:async()=>({choices:[{message:{content:'last resort'}}]})};
+    return fail(429)();
+  }});
+assert.equal(echoKeyProxy.provider,'proxy'); assert.equal(echoKeyProxy.text,'last resort');
+
+// proxy 429 -> friendly invite, no upstream provider names
+try {
+  await routeChat({messages:[{role:'user',content:'hi'}],mode:'normal',config:{},
+    fetchFn:async()=>({ok:false,status:429,json:async()=>({error:'Too many requests from Groq',code:'RATE_LIMIT'})})});
+  assert.fail('expected rate limit');
+} catch (e) {
+  assert.match(e.message, /Sign in with Echo/);
+  assert.match(e.message, /free key/);
+  assert.equal(e.code, 'RATE_LIMIT');
+  assert.ok(!/groq|gemini|openrouter/i.test(e.message));
+}
+await assert.rejects(()=>routeChat({messages:[{role:'user',content:'hi'}],mode:'live',config:{},
+  fetchFn:async()=>({ok:false,status:503,json:async()=>({error:"Free built-in mode isn't activated yet.",code:'NO_PROVIDERS'})})}),
+  /Free built-in mode/);
+
+assert.match(friendlyError('proxy',{status:429,code:'RATE_LIMIT',message:'x'}),/Sign in with Echo/);
+assert.ok(!/groq|gemini|openrouter/i.test(friendlyError('proxy',{status:429,message:'Groq limit'})));
+
+for (const id of ['modeLine','accessModeLine']) assert.ok(html.includes('id="'+id+'"'), id);
+assert.match(html, /Free Built-in Mode/);
+assert.match(html, /Echo Account \(Higher Limits\)|higher limits/);
+assert.match(renderer, /Free Built-in Mode/);
+assert.match(renderer, /Custom Keys|access\?\.label/);
+assert.ok(!/if\(!any\) openSettings/.test(renderer));
+assert.ok(!/Live needs one to answer/.test(renderer));
+assert.match(main, /proxy:health/);
+assert.match(main, /accessMode/);
+const proxySrc=readFileSync(new URL('../src/proxy.js',import.meta.url),'utf8');
+assert.ok(!/AIza|GEMINI_API_KEY|gsk_/.test(proxySrc));
+assert.ok(!/Groq|Gemini|OpenRouter/.test(html.match(/id="msgs"[\s\S]*id="form"/)?.[0] || ''));
+assert.match(html, /Ask Wave/);
+console.log('router+clock+updater+live+echo+proxy tests: pass');
 
