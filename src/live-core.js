@@ -67,9 +67,26 @@
   // (speaker echo). Returns true once the streak requirement is met.
   function bargeInReady(level, streakMs, speaking) {
     const threshold = speaking ? 0.16 : 0.07;
-    const needed = speaking ? 350 : 180;
+    const needed = speaking ? 220 : 120;
     return level >= threshold && streakMs >= needed;
   }
+  const FILLERS = {
+    check: ['One moment, let me check that for you.','Hang on a sec, let me check that.','Give me a moment, I will look into that.','One sec, checking that now.'],
+    think: ['Hmm, let me think about that.','Good question, give me a second.','Let me work that out.','Okay, thinking it through.'],
+    quick: ['Got it.','Okay.','Right, one moment.','Yep, on it.']
+  };
+  function fillerFor(text, last='') {
+    const t=String(text||'').toLowerCase();
+    const kind=/\b(weather|time|date|news|price|when|where|who|what is|how much|check|look up|search)\b/.test(t)?'check'
+      : /\b(why|how|explain|should|idea|write|make|build|code|help)\b/.test(t)||t.length>90?'think':'quick';
+    const list=FILLERS[kind]; let pick=list[Math.floor(Math.random()*list.length)];
+    if(pick===last&&list.length>1) pick=list[(list.indexOf(pick)+1)%list.length];
+    return pick;
+  }
+  const BACKCHANNELS=['Mm-hm.','Yeah.','Okay.','Right.'];
+  function backchannelFor(n=0){ return BACKCHANNELS[Math.abs(n)%BACKCHANNELS.length]; }
+  // Faster endpointing: short pause after real speech ends the turn.
+  function turnReady(now,lastLoud,speechStart){ return now-lastLoud>550 && now-speechStart>450; }
   const LIVE_SYSTEM = 'You are Wave in Live voice mode, having a spoken conversation. Reply like a person talking: short, natural sentences, usually 1-3 sentences unless asked for more. No markdown, no bullet lists, no code blocks unless the user explicitly asks for code (then keep the spoken part brief and put code in the chat). Never mention providers or models. If you did not catch something, say so and ask them to repeat it.';
-  return { pickVoice, cleanForSpeech, chunkForSpeech, rmsLevel, bargeInReady, LIVE_SYSTEM };
+  return { pickVoice, cleanForSpeech, chunkForSpeech, rmsLevel, bargeInReady, fillerFor, backchannelFor, turnReady, FILLERS, LIVE_SYSTEM };
 });

@@ -124,7 +124,7 @@ document.querySelectorAll('[data-test]').forEach(b=>b.onclick=async()=>{
 });
 if(window.wave.onUpdateStatus) window.wave.onUpdateStatus(s=>{document.querySelector('#updateLine').textContent=s;});
 
-// ================= Wave Live voice chat (1.2.0) =================
+// ================= Wave Live voice chat (1.3.0) =================
 // Turn-based live voice: Web Speech recognition if the runtime offers it,
 // otherwise record -> Groq Whisper (free) via main. Replies via the existing
 // free router, spoken sentence-by-sentence with a female en-GB voice default.
@@ -135,7 +135,7 @@ const ov=$('#liveOverlay'), statusEl=$('#liveStatus'), capEl=$('#liveCaption');
 const startBtn=$('#liveStart'), muteBtn=$('#liveMute'), intBtn=$('#liveInterrupt'), endBtn=$('#liveEnd');
 let live={on:false,state:'idle',muted:false,stream:null,ctx:null,analyser:null,recog:null,recogOn:false,
   useFallback:false,recorder:null,chunks:[],recording:false,speechStart:0,lastLoud:0,loudStreak:0,
-  gen:0,voice:null,levels:[],raf:0,lastFinal:'',lastFinalAt:0,speakingText:''};
+  gen:0,voice:null,levels:[],raf:0,lastFinal:'',lastFinalAt:0,speakingText:'',lastFiller:'',backchannelAt:0,backchannelN:0,userTalkStart:0};
 function setState(s,label){ live.state=s; ov.className='open '+(s==='muted'?'muted':s);
   statusEl.textContent=label||({listening:'Listening… just talk',thinking:'Wave is thinking…',speaking:'Wave is speaking — talk to interrupt',muted:'Muted',idle:'Wave Live'}[s]||s);
   intBtn.disabled=!(s==='speaking'||s==='thinking'); }
@@ -162,6 +162,16 @@ function speakChunks(chunks,gen){
     next();
   });
 }
+function speakFiller(text,gen){
+  live.speakingText=text; caption(esc(text)); setState('thinking','Wave is checking…');
+  return new Promise(resolve=>{
+    if(!window.speechSynthesis) return resolve(false);
+    const u=new SpeechSynthesisUtterance(text); const v=pickLiveVoice();
+    if(v){u.voice=v;u.lang=v.lang||'en-GB';} else u.lang='en-GB';
+    u.rate=1.08; u.pitch=1.05; let done=false; const fin=()=>{if(!done){done=true;resolve(gen===live.gen);}};
+    u.onend=fin; u.onerror=fin; setTimeout(fin,3500); speechSynthesis.speak(u);
+  });
+}
 async function handleUtterance(text){
   text=String(text||'').trim(); if(!text||!live.on||live.muted) return;
   const now=Date.now();
@@ -176,10 +186,15 @@ async function handleUtterance(text){
   if(c.title==='New chat') c.title=text.slice(0,42);
   save(); render();
   caption('<span class="you">You:</span> '+esc(text));
-  setState('thinking');
   const history=[{role:'system',content:LC.LIVE_SYSTEM},
-    ...c.messages.slice(-20).map(m=>({role:m.role,content:m.content}))];
-  const r=await window.wave.chat(history,'live');
+    ...c.messages.slice(-12).map(m=>({role:m.role,content:m.content}))];
+  // Instant filler while the answer is fetched in parallel — no dead air.
+  const filler=LC.fillerFor(text,live.lastFiller); live.lastFiller=filler;
+  const chatPromise=window.wave.chat(history,'live');
+  await speakFiller(filler,gen);
+  if(gen!==live.gen||!live.on) return;
+  setState('thinking');
+  const r=await chatPromise;
   if(gen!==live.gen||!live.on) return; // interrupted while thinking
   if(!r.ok){ caption('⚠️ '+esc(r.error)); setState('listening','Something went wrong — try again'); return; }
   c.messages.push({role:'assistant',content:r.text,meta:`${r.providerLabel} · ${r.model}${r.switched?' · switched':''} · live`});
@@ -268,15 +283,26 @@ function levelLoop(){
   else if(level<0.04) live.loudStreak=0;
   const streak=live.loudStreak?now-live.loudStreak:0;
   // Barge-in while Wave speaks/thinks
-  if((live.state==='speaking')&&LC.bargeInReady(level,streak,true)){
+  if((live.state==='speaking'||live.state==='thinking')&&LC.bargeInReady(level,streak,true)){
     stopSpeaking(); setState('listening','Listening… just talk');
     if(live.useFallback) startRecording();
     live.loudStreak=0;
   }
+  // Backchannel nod while user talks a while: visual only while recording
+  // (spoken would contaminate Whisper), caption shows Wave is following.
+  if(live.state==='listening'&&!live.muted&&level>=0.055){
+    if(!live.userTalkStart) live.userTalkStart=now;
+    if(now-live.userTalkStart>3500&&now-live.backchannelAt>5000){
+      live.backchannelAt=now; const bc=LC.backchannelFor(live.backchannelN++);
+      statusEl.textContent=bc+' Listening…';
+      $('#liveOrbWrap').style.transform='scale(1.08)';
+      setTimeout(()=>{if(live.state==='listening')statusEl.textContent='Listening… just talk';},900);
+    }
+  } else if(level<0.03) live.userTalkStart=0;
   // Fallback VAD recording
   if(live.useFallback&&!live.muted&&live.state==='listening'){
-    if(!live.recording&&level>=0.055) startRecording();
-    else if(live.recording&&now-live.lastLoud>1000&&now-live.speechStart>700) stopRecording(true);
+    if(!live.recording&&level>=0.045) startRecording();
+    else if(live.recording&&LC.turnReady(now,live.lastLoud,live.speechStart)) stopRecording(true);
     else if(live.recording&&now-live.speechStart>90000) stopRecording(true);
   }
   live.raf=requestAnimationFrame(levelLoop);

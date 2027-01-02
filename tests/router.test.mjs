@@ -41,7 +41,7 @@ assert.equal(typeof handlers['update-available'],'function');
 await handlers['update-downloaded']({version:'1.0.2'}); assert.equal(installed,1);
 import { readFileSync } from 'node:fs';
 const pkg=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8'));
-assert.equal(pkg.version,'1.2.0'); assert.ok(pkg.dependencies['electron-updater']);
+assert.equal(pkg.version,'1.3.0'); assert.ok(pkg.dependencies['electron-updater']);
 assert.deepEqual(pkg.build.publish,[{provider:'github',owner:'ethancoulthard4-code',repo:'Wave-AI',releaseType:'release'}]);
 assert.ok(pkg.build.win.target.includes('nsis'));
 const wf=readFileSync(new URL('../.github/workflows/release.yml',import.meta.url),'utf8');
@@ -96,5 +96,11 @@ assert.match(renderer,/SpeechRecognition/); assert.match(renderer,/window\.wave\
 assert.match(renderer,/bargeInReady/); assert.match(renderer,/speechSynthesis\.cancel/);
 const main=readFileSync(new URL('../src/main.js',import.meta.url),'utf8');
 assert.match(main,/live:transcribe/); assert.match(main,/setPermissionRequestHandler/);
-console.log('router+clock+updater+live tests: 52/52 pass');
+assert.match(LC.fillerFor('what is the weather'),/check|moment|sec/i);
+assert.notEqual(LC.fillerFor('hi',LC.fillerFor('hi')),'');
+assert.ok(LC.backchannelFor(0)); assert.equal(LC.turnReady(2000,1400,1000),true);
+assert.equal(LC.turnReady(1600,1400,1000),false);
+assert.equal(LC.bargeInReady(0.2,230,true),true);
+assert.match(renderer,/speakFiller/); assert.match(renderer,/chatPromise/); assert.match(renderer,/backchannelFor/);
+console.log('router+clock+updater+live tests: 60/60 pass');
 

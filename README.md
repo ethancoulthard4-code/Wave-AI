@@ -1,4 +1,4 @@
-# Wave AI 1.2.0
+# Wave AI 1.3.0
 
 Free-only AI chat for Windows. **Completely separate from Echo** — it never uses Echo's Gemini key, Wave caps, Cloudflare or balance.
 
@@ -16,7 +16,7 @@ Free-only AI chat for Windows. **Completely separate from Echo** — it never us
    - OpenRouter: https://openrouter.ai/keys → Create Key
 3. Paste keys, Save, chat. Keys are encrypted on your PC only (Windows DPAPI).
 
-## Wave Live voice mode (1.2.0)
+## Wave Live voice mode (1.3.0)
 Tap **🎙 Wave Live** → Start talking. Animated orb/waveform, mute, interrupt
 (talk over Wave or tap Interrupt), End (or Esc). Speech recognition uses the
 browser voice if available, otherwise records and transcribes with free Groq
