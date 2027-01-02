@@ -34,7 +34,7 @@
     ],
     "compression": "maximum"
   },
-  "description": "Wave AI \u2014 free-only multi-provider AI chat with Live voice mode (Groq, Gemini, OpenRouter Free). Separate from Echo.",
+  "description": "Wave AI \u2014 AI chat with Live voice mode. Sign in with Echo (capped) or use your own free Groq/Gemini/OpenRouter keys, auto-switching.",
   "devDependencies": {
     "electron": "^33.2.1",
     "electron-builder": "^25.1.8"
@@ -47,7 +47,7 @@
     "start": "electron .",
     "test": "node tests/router.test.mjs"
   },
-  "version": "1.3.0",
+  "version": "1.4.0",
   "dependencies": {
     "electron-updater": "^6.8.11"
   }

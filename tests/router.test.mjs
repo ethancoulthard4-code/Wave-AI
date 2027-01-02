@@ -18,7 +18,7 @@ assert.equal(r.provider,'gemini'); assert.equal(r.switched,true); assert.equal(s
 assert.throws(()=>assertFreeModel('openrouter','openai/gpt-4o'));
 assertFreeModel('openrouter','x/y:free'); assertFreeModel('openrouter','openrouter/free');
 // no keys -> clear error, no provider called
-await assert.rejects(()=>routeChat({messages:[{role:'user',content:'hi'}],mode:'normal',config:{},fetchFn:async()=>{throw new Error('must not call')}}),/No API keys/);
+await assert.rejects(()=>routeChat({messages:[{role:'user',content:'hi'}],mode:'normal',config:{},fetchFn:async()=>{throw new Error('must not call')}}),/Sign in with Echo/);
 // live clock context (1.0.1): fresh per message, merged into system, original untouched
 const { liveContext, withLiveContext } = createRequire(import.meta.url)('../src/clock.js');
 const fixed = new Date('2026-12-30T23:49:32Z');
@@ -41,7 +41,7 @@ assert.equal(typeof handlers['update-available'],'function');
 await handlers['update-downloaded']({version:'1.0.2'}); assert.equal(installed,1);
 import { readFileSync } from 'node:fs';
 const pkg=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8'));
-assert.equal(pkg.version,'1.3.0'); assert.ok(pkg.dependencies['electron-updater']);
+assert.equal(pkg.version,'1.4.0'); assert.ok(pkg.dependencies['electron-updater']);
 assert.deepEqual(pkg.build.publish,[{provider:'github',owner:'ethancoulthard4-code',repo:'Wave-AI',releaseType:'release'}]);
 assert.ok(pkg.build.win.target.includes('nsis'));
 const wf=readFileSync(new URL('../.github/workflows/release.yml',import.meta.url),'utf8');
@@ -102,5 +102,61 @@ assert.ok(LC.backchannelFor(0)); assert.equal(LC.turnReady(2000,1400,1000),true)
 assert.equal(LC.turnReady(1600,1400,1000),false);
 assert.equal(LC.bargeInReady(0.2,230,true),true);
 assert.match(renderer,/speakFiller/); assert.match(renderer,/chatPromise/); assert.match(renderer,/backchannelFor/);
-console.log('router+clock+updater+live tests: 60/60 pass');
+
+// 1.4.0 Echo account mode: login/2fa cookie, wave/chat only, caps fallback
+const echoMod = createRequire(import.meta.url)('../src/echo.js');
+assert.equal(echoMod.ECHO_CAPS.userDaily,50); assert.equal(echoMod.ECHO_CAPS.adminDaily,200);
+assert.equal(echoMod.parseSessionCookie({getSetCookie:()=>['echo_session=abc123; HttpOnly; Secure; Path=/']}),'echo_session=abc123');
+let echoUrls=[];
+const echoFetch=async(url,opts)=>{ echoUrls.push(url);
+  if(url.endsWith('/api/login')) return {ok:true,status:200,headers:{getSetCookie:()=>['echo_session=tok; HttpOnly']},json:async()=>({user:{username:'ethan',displayName:'Ethan'}})};
+  if(url.endsWith('/api/wave/chat')){ const body=JSON.parse(opts.body);
+    assert.equal(opts.headers.Cookie,'echo_session=tok'); assert.equal(body.message,'hi wave');
+    assert.deepEqual(body.history,[{me:true,text:'earlier'},{me:false,text:'hello'}]);
+    return {ok:true,status:200,headers:{},json:async()=>({mode:'gemini',reply:'echo reply'})}; }
+  throw new Error('unexpected '+url); };
+const login=await echoMod.echoLogin('ethan','pw',echoFetch);
+assert.equal(login.ok,true); assert.equal(login.cookie,'echo_session=tok');
+assert.equal(await echoMod.echoWaveChat(login.cookie,
+  [{role:'system',content:'You are Wave, a friendly AI assistant.'},{role:'user',content:'earlier'},
+   {role:'assistant',content:'hello'},{role:'user',content:'hi wave'}],echoFetch),'echo reply');
+assert.ok(echoUrls.every(u=>/\/api\/(login|wave\/chat)$/.test(u))); // no chats/friends/profile endpoints
+const tfa=await echoMod.echoLogin('ethan','pw',async()=>({ok:true,status:200,headers:{},json:async()=>({twoFactorRequired:true,challengeToken:'ch1'})}));
+assert.equal(tfa.twoFactorRequired,true);
+await assert.rejects(()=>echoMod.echoWaveChat('echo_session=x',[{role:'user',content:'hi'}],
+  async()=>({ok:false,status:401,headers:{},json:async()=>({error:'Log in first.'})})),/session expired/);
+await assert.rejects(()=>echoMod.echoWaveChat('echo_session=x',[{role:'user',content:'x'.repeat(2001)}],
+  async()=>{throw new Error('must not call')}),/too long for Echo/);
+// order: normal Echo first when signed in; coding/live own keys first, Echo fallback
+const echoCfg={echo:{cookie:'echo_session=tok',enabled:true},groq:{key:'g'},gemini:{key:'m'},openrouter:{key:'o'}};
+assert.deepEqual(orderFor([{role:'user',content:'hi'}],'normal',echoCfg),['echo','groq','gemini','openrouter']);
+assert.deepEqual(orderFor([{role:'user',content:'make me a website'}],'normal',echoCfg),['gemini','groq','openrouter','echo']);
+assert.deepEqual(orderFor([{role:'user',content:'hi'}],'live',echoCfg),['groq','gemini','openrouter','echo']);
+assert.deepEqual(orderFor([{role:'user',content:'hi'}],'normal',{echo:{cookie:'c',enabled:false}}),['groq','gemini','openrouter']);
+// Echo quota -> silent switch to own Groq key, history intact
+const quotaFetch=async(url)=> url.includes('echochatuk')
+  ? {ok:true,status:200,headers:{},json:async()=>({mode:'offline',reason:'user_quota',dailyLimit:50})}
+  : ok('groq fallback')();
+const qr=await routeChat({messages:[{role:'user',content:'hi'}],mode:'normal',config:echoCfg,fetchFn:quotaFetch});
+assert.equal(qr.provider,'groq'); assert.equal(qr.text,'groq fallback'); assert.equal(qr.switched,true);
+// Echo safety reply is returned, never bypassed via own keys
+const safeFetch=async(url)=> url.includes('echochatuk')
+  ? {ok:true,status:200,headers:{},json:async()=>({mode:'offline',reason:'safety',reply:"I can't help with that one."})}
+  : ok('bypass')();
+const sr=await routeChat({messages:[{role:'user',content:'bad'}],mode:'normal',config:echoCfg,fetchFn:safeFetch});
+assert.equal(sr.provider,'echo'); assert.match(sr.text,/can't help/);
+// Echo-only config works pre-setup; no config error mentions Echo sign-in
+const er=await routeChat({messages:[{role:'user',content:'hi'}],mode:'normal',config:{echo:{cookie:'echo_session=tok'}},
+  fetchFn:async()=>({ok:true,status:200,headers:{},json:async()=>({mode:'gemini',reply:'only echo'})})});
+assert.equal(er.text,'only echo');
+await assert.rejects(()=>routeChat({messages:[{role:'user',content:'hi'}],mode:'normal',config:{},fetchFn:async()=>{throw 0}}),/Sign in with Echo/);
+for(const id of ['echoUsername','echoPassword','echoLoginBtn','echo2faBtn','echoLogoutBtn','echoEnabled','bannerEcho'])
+  assert.ok(html.includes('id="'+id+'"'),id);
+assert.match(html,/never accesses your Echo chats, friends or profile/);
+assert.match(main,/echo:login/); assert.match(main,/cookieEnc/);
+assert.ok(!/passwordEnc|echo.*password.*saveConfig/i.test(main)); // password never stored
+const echoSrc=readFileSync(new URL('../src/echo.js',import.meta.url),'utf8');
+assert.ok(!/api\/(chats|friends|me|people|sync)/.test(echoSrc));
+assert.ok(!/AIza|GEMINI_API_KEY|gsk_/.test(echoSrc)); // no embedded secrets
+console.log('router+clock+updater+live+echo tests: 84/84 pass');
 

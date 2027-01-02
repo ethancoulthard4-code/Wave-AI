@@ -47,21 +47,36 @@ dialog a{color:#3ee6c4}.small{font-size:13px;color:#9db8b1}.row{display:flex;gap
 </style></head><body>
 <aside><div class="logo">Wave <span>AI</span></div>
 <button class="primary" id="new">+ New chat</button><div id="chats"></div>
-<button id="settingsBtn">⚙ Settings &amp; free keys</button><div class="small" id="versionLine"></div>
-<div class="small">Free-only. Separate from Echo — never uses Echo's balance.</div></aside>
+<button id="settingsBtn">⚙ Settings, Echo &amp; keys</button><div class="small" id="versionLine"></div>
+<div class="small" id="echoLine">Sign in with Echo for instant setup, or add your own free keys.</div></aside>
 <main><header><strong id="title">New chat</strong><span id="clock" title="Live local date and time"></span><div class="sp"></div>
 <button id="liveBtn" type="button">🎙 Wave Live</button><button id="projectBtn" type="button">📁 Project</button><label class="toggle"><input type="checkbox" id="websiteMode"> 🌐 Website-help mode</label></header>
-<div id="setupBanner" style="display:none;margin:14px 18px 0;padding:14px;border:1px solid #3ee6c4;border-radius:14px;background:#0e2a24"><b>One-minute setup</b><div class="small">Wave needs one free key to answer. Tap a button, create a key, paste it in Settings, tap Test. No card, separate from Echo.</div><div class="row" style="justify-content:flex-start;margin-top:8px"><button type="button" data-open="https://console.groq.com/keys">1. Get Groq key</button><button type="button" data-open="https://aistudio.google.com/apikey">Get Gemini key</button><button type="button" class="primary" id="bannerSettings">2. Paste key in Settings</button></div></div><div id="msgs"></div>
+<div id="setupBanner" style="display:none;margin:14px 18px 0;padding:14px;border:1px solid #3ee6c4;border-radius:14px;background:#0e2a24"><b>Quick setup</b><div class="small">Easiest: sign in with your Echo account — Wave works straight away using Echo Wave (caps: 50 messages/day, 200 admin, 6/minute). Or add your own free Groq/Gemini key instead. Wave auto-switches between them when a limit hits.</div><div class="row" style="justify-content:flex-start;margin-top:8px"><button type="button" class="primary" id="bannerEcho">Sign in with Echo</button><button type="button" data-open="https://console.groq.com/keys">Get Groq key</button><button type="button" id="bannerSettings">Paste key in Settings</button></div></div><div id="msgs"></div>
 <form id="form"><button type="button" id="attachBtn" title="Attach a text/code file">📎</button><input type="file" id="attach" accept=".txt,.md,.html,.css,.js,.json,.py" multiple hidden><textarea id="input" placeholder="Ask Wave… (Enter to send, Shift+Enter for new line)"></textarea>
 <button class="primary" type="submit" id="send">Send</button></form></main>
 
-<dialog id="settings"><h2>Free API keys</h2>
+<dialog id="settings"><h2>Echo account &amp; free API keys</h2>
+<h3>Echo account — instant setup, no keys</h3>
+<p class="small">Sign in with Echo and Wave answers through Echo's Wave AI endpoint. The AI key stays on Echo's server — nothing secret is in this app. Echo caps apply: <b>50 Wave messages/day</b> (200 admin), 450/day global, 6/minute. Wave only uses Echo login + Wave chat — it never accesses your Echo chats, friends or profile. Your password is never stored; only the session cookie, encrypted on this PC. Own keys below still work as fallback / for coding &amp; Live.</p>
+<p class="small" id="echoStatus">Not signed in to Echo.</p>
+<div id="echoLoginForm">
+<input id="echoUsername" placeholder="Echo username" autocomplete="username">
+<input id="echoPassword" type="password" placeholder="Echo password" autocomplete="current-password">
+<div class="row" style="justify-content:flex-start"><button type="button" class="primary" id="echoLoginBtn">Sign in with Echo</button><span class="small" id="echoLoginMsg"></span></div>
+<div id="echo2faRow" style="display:none"><input id="echo2faCode" placeholder="Authenticator / recovery code" inputmode="numeric">
+<div class="row" style="justify-content:flex-start"><button type="button" class="primary" id="echo2faBtn">Verify code</button></div></div>
+</div>
+<div id="echoSignedIn" style="display:none">
+<label class="toggle"><input type="checkbox" id="echoEnabled" checked> Use Echo Wave (turn off to use only my own keys)</label>
+<div class="row" style="justify-content:flex-start;margin-top:8px"><button type="button" id="echoLogoutBtn">Sign out of Echo</button></div>
+</div>
+<h3>Your own free API keys (optional fallback)</h3>
 <p class="small">Add your own <b>separate</b> free keys. They're encrypted on this PC only (Windows DPAPI via Electron safeStorage) and never sent anywhere except that provider. Leave a key box blank to keep the saved one. No card needed for any of these; when a free limit runs out Wave switches to the next provider, then stops — it can never charge you.</p>
 <h3>1. Groq — quick answers first</h3>
 <p class="small">Get a free key: <a href="#" data-open="https://console.groq.com/keys">console.groq.com/keys</a></p>
 <div class="row" style="justify-content:flex-start"><button type="button" data-test="groq">Test Groq key</button><span class="small" id="groqTest"></span></div><input id="groqKey" type="password" placeholder="Groq key (gsk_…)"><input id="groqModel" placeholder="Model">
 <h3>2. Gemini — coding &amp; websites</h3>
-<p class="small">Get a free key (new project, NOT Echo's): <a href="#" data-open="https://aistudio.google.com/apikey">aistudio.google.com/apikey</a></p>
+<p class="small">Get a free key (new project, not Echo's server key): <a href="#" data-open="https://aistudio.google.com/apikey">aistudio.google.com/apikey</a></p>
 <div class="row" style="justify-content:flex-start"><button type="button" data-test="gemini">Test Gemini key</button><span class="small" id="geminiTest"></span></div><input id="geminiKey" type="password" placeholder="Gemini key"><input id="geminiModel" placeholder="Model">
 <h3>3. OpenRouter — free backup</h3>
 <p class="small">Get a free key: <a href="#" data-open="https://openrouter.ai/keys">openrouter.ai/keys</a> · Model must be <code>openrouter/free</code> or end in <code>:free</code> (paid models are blocked).</p>
@@ -77,6 +92,6 @@ dialog a{color:#3ee6c4}.small{font-size:13px;color:#9db8b1}.row{display:flex;gap
 <button type="button" id="liveInterrupt" disabled>✋ Interrupt</button>
 <button type="button" id="liveEnd">✖ End</button>
 </div>
-<div class="small" id="liveLimits">Honest limits: this is turn-based voice (not a real-time audio model like Gemini Live), so there's a short pause while Wave thinks. Speech uses your browser voice if available, otherwise free Groq Whisper — either way it uses your free quota, never Echo's. Headphones help stop Wave hearing herself. Everything you say is saved into this chat.</div>
+<div class="small" id="liveLimits">Honest limits: this is turn-based voice (not a real-time audio model like Gemini Live), so there's a short pause while Wave thinks. Speech uses your browser voice if available, otherwise free Groq Whisper (needs a Groq key). Replies can use Echo Wave (caps apply, 6/minute) or your own keys. Headphones help stop Wave hearing herself. Everything you say is saved into this chat.</div>
 </div>
 <script src="live-core.js"></script><script src="renderer.js"></script></body></html>

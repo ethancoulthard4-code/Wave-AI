@@ -25,7 +25,7 @@ function render(){
   const c = cur(); $('#title').textContent = c?.title || 'New chat';
   $('#msgs').innerHTML = (c?.messages||[]).map(m=>
     `<div class="msg ${m.role==='user'?'user':'ai'}">${renderText(m.content)}${m.meta&&localStorage.getItem('wave-debug')==='1'?`<div class="meta">${esc(m.meta)}</div>`:''}</div>`).join('')
-    || '<div class="msg ai">Hi, I\'m Wave. Add a free Groq or Gemini key in Settings, then ask me anything — or turn on Website-help mode and tell me what site you want to make.</div>';
+    || '<div class="msg ai">Hi, I\'m Wave. Sign in with Echo in Settings for instant setup (or add a free Groq/Gemini key), then ask me anything — or turn on Website-help mode and tell me what site you want to make.</div>';
   document.querySelectorAll('.copy').forEach(b=>b.onclick=()=>{navigator.clipboard.writeText(b.nextElementSibling.textContent);b.textContent='Copied!';setTimeout(()=>b.textContent='Copy',1200)});
   $('#msgs').scrollTop = $('#msgs').scrollHeight;
 }
@@ -48,8 +48,23 @@ $('#form').onsubmit = async e => {
   save(); render(); $('#send').disabled=false; $('#send').textContent='Send'; $('#input').focus();
 };
 $('#input').onkeydown = e => { if(e.key==='Enter' && !e.shiftKey){e.preventDefault();$('#form').requestSubmit()} };
+async function refreshEchoUI(){
+  const cfg = await window.wave.getConfig(); const e = cfg.echo || {};
+  const anyKey = ['groq','gemini','openrouter'].some(id=>cfg[id]?.hasKey);
+  document.querySelector('#setupBanner').style.display = (e.signedIn || anyKey) ? 'none' : 'block';
+  document.querySelector('#echoLine').textContent = e.signedIn
+    ? 'Echo: signed in as ' + (e.username||'you') + (e.enabled===false ? ' (Echo Wave off)' : ' · Wave ready, caps apply')
+    : 'Sign in with Echo for instant setup, or add your own free keys.';
+  document.querySelector('#echoStatus').textContent = e.signedIn
+    ? 'Signed in to Echo as ' + (e.username||'you') + ' ✓ Caps: 50/day (200 admin), 6/minute.'
+    : 'Not signed in to Echo.';
+  document.querySelector('#echoLoginForm').style.display = e.signedIn ? 'none' : 'block';
+  document.querySelector('#echoSignedIn').style.display = e.signedIn ? 'block' : 'none';
+  document.querySelector('#echoEnabled').checked = e.enabled !== false;
+  return cfg;
+}
 async function openSettings(){
-  const cfg = await window.wave.getConfig();
+  const cfg = await refreshEchoUI();
   for(const id of ['groq','gemini','openrouter']){
     $('#'+id+'Model').value = cfg[id].model;
     $('#'+id+'Key').placeholder = cfg[id].hasKey ? 'Saved ✓ — paste to replace' : $('#'+id+'Key').placeholder;
@@ -63,7 +78,7 @@ $('#closeSettings').onclick = () => $('#settings').close();
 $('#saveSettings').onclick = async () => {
   const out={}; for(const id of ['groq','gemini','openrouter'])
     out[id]={key:$('#'+id+'Key').value, model:$('#'+id+'Model').value};
-  await window.wave.setConfig(out); $('#statusLine').textContent='Saved ✓ Tap Test on a provider to check it works, then close.'; const cfg2=await window.wave.getConfig(); document.querySelector('#setupBanner').style.display=Object.values(cfg2).some(c=>c.hasKey)?'none':'block';
+  await window.wave.setConfig(out); $('#statusLine').textContent='Saved ✓ Tap Test on a provider to check it works, then close.'; await refreshEchoUI();
 };
 document.querySelectorAll('[data-open]').forEach(a=>a.onclick=e=>{e.preventDefault();window.wave.open(a.dataset.open)});
 if(!chats.length) $('#new').onclick(); else render();
@@ -102,11 +117,29 @@ $('#attach').onchange=async e=>{
 };
 $('#debugToggle').checked = localStorage.getItem('wave-debug')==='1';
 $('#debugToggle').onchange=e=>{localStorage.setItem('wave-debug',e.target.checked?'1':'0');render()};
-window.wave.getConfig().then(cfg=>{
-  const any=Object.values(cfg).some(c=>c.hasKey);
-  $('#statusLine').textContent='Status: '+Object.entries(cfg).map(([id,c])=>`${id} ${c.hasKey?'key saved ✓':'no key'}`).join(' · ');
-  document.querySelector('#setupBanner').style.display=any?'none':'block'; if(!any) openSettings();
+refreshEchoUI().then(cfg=>{
+  const any=['groq','gemini','openrouter'].some(id=>cfg[id]?.hasKey) || cfg.echo?.signedIn;
+  $('#statusLine').textContent='Status: '+['groq','gemini','openrouter'].map(id=>`${id} ${cfg[id]?.hasKey?'key saved ✓':'no key'}`).join(' · ')
+    + ' · echo ' + (cfg.echo?.signedIn ? 'signed in ✓' : 'not signed in');
+  if(!any) openSettings();
 });
+document.querySelector('#bannerEcho').onclick=async()=>{ await openSettings(); document.querySelector('#echoUsername').focus(); };
+document.querySelector('#echoLoginBtn').onclick=async()=>{
+  const msg=document.querySelector('#echoLoginMsg'); msg.textContent='Signing in…';
+  const r=await window.wave.echoLogin(document.querySelector('#echoUsername').value, document.querySelector('#echoPassword').value);
+  document.querySelector('#echoPassword').value='';
+  if(r.twoFactorRequired){ document.querySelector('#echo2faRow').style.display='block'; msg.textContent=r.message; document.querySelector('#echo2faCode').focus(); return; }
+  msg.textContent=(r.ok?'✅ ':'⚠️ ')+r.message; if(r.ok) await refreshEchoUI();
+};
+document.querySelector('#echo2faBtn').onclick=async()=>{
+  const msg=document.querySelector('#echoLoginMsg'); msg.textContent='Verifying…';
+  const r=await window.wave.echo2fa(document.querySelector('#echo2faCode').value);
+  document.querySelector('#echo2faCode').value='';
+  msg.textContent=(r.ok?'✅ ':'⚠️ ')+r.message;
+  if(r.ok){ document.querySelector('#echo2faRow').style.display='none'; await refreshEchoUI(); }
+};
+document.querySelector('#echoLogoutBtn').onclick=async()=>{ await window.wave.echoLogout(); await refreshEchoUI(); };
+document.querySelector('#echoEnabled').onchange=async e=>{ await window.wave.echoSetEnabled(e.target.checked); await refreshEchoUI(); };
 
 $('#projectBtn').onclick=()=>{ if(!cur())return;
   const p=window.prompt?null:null; const nameEl=document.querySelector('#input'); cur().project=cur().project?'':'Project';

@@ -1,5 +1,9 @@
-// Wave AI free-only router. No keys embedded. Paid providers are not implemented.
+// Wave AI router. No keys embedded. Paid providers are not implemented.
+// Optional Echo account mode (1.4.0) uses only Echo's Wave endpoint; the
+// Gemini key stays in Cloudflare and Echo's caps apply server-side.
+const { echoWaveChat } = require('./echo');
 const PROVIDERS = {
+  echo: { label: 'Echo Wave', defaultModel: 'Echo Wave (Gemini, capped)' },
   groq: { label: 'Groq', defaultModel: 'openai/gpt-oss-120b' },
   gemini: { label: 'Gemini', defaultModel: 'gemini-2.5-flash' },
   openrouter: { label: 'OpenRouter Free', defaultModel: 'openrouter/free' },
@@ -10,10 +14,16 @@ function isCodingTask(messages) {
   if (!last) return false;
   return last.content.length > 600 || CODE_RE.test(last.content) || last.content.includes('```');
 }
-function orderFor(messages, mode) {
-  if (mode === 'website') return ['gemini', 'groq', 'openrouter'];
-  if (mode === 'live') return ['groq', 'gemini', 'openrouter']; // voice: fastest first
-  return isCodingTask(messages) ? ['gemini', 'groq', 'openrouter'] : ['groq', 'gemini', 'openrouter'];
+const KEY_PROVIDERS = ['groq', 'gemini', 'openrouter'];
+function orderFor(messages, mode, config = {}) {
+  const echoOn = !!(config.echo?.cookie && config.echo.enabled !== false);
+  // Coding/website/live prefer own keys (Echo replies cap at ~512 tokens and
+  // 6/min); Echo is the fallback there. Normal chat uses Echo first when
+  // signed in, so the exe works pre-setup, then auto-switches to own keys.
+  if (mode === 'website') return echoOn ? ['gemini', 'groq', 'openrouter', 'echo'] : ['gemini', 'groq', 'openrouter'];
+  if (mode === 'live') return echoOn ? ['groq', 'gemini', 'openrouter', 'echo'] : ['groq', 'gemini', 'openrouter'];
+  if (isCodingTask(messages)) return echoOn ? ['gemini', 'groq', 'openrouter', 'echo'] : ['gemini', 'groq', 'openrouter'];
+  return echoOn ? ['echo', 'groq', 'gemini', 'openrouter'] : ['groq', 'gemini', 'openrouter'];
 }
 function assertFreeModel(provider, model) {
   if (provider === 'openrouter' && !(model === 'openrouter/free' || model.endsWith(':free')))
@@ -29,6 +39,7 @@ async function callOpenAICompat(url, key, model, messages, fetchFn, extraHeaders
   return text;
 }
 async function callProvider(id, key, model, messages, fetchFn) {
+  if (id === 'echo') return echoWaveChat(key, messages, fetchFn); // key slot holds the session cookie (main only)
   assertFreeModel(id, model);
   if (id === 'groq') return callOpenAICompat('https://api.groq.com/openai/v1/chat/completions', key, model, messages, fetchFn);
   if (id === 'openrouter') return callOpenAICompat('https://openrouter.ai/api/v1/chat/completions', key, model, messages, fetchFn,
@@ -56,28 +67,30 @@ async function callProvider(id, key, model, messages, fetchFn) {
 // keys/models: {groq:{key,model},...}; seamless handoff: same history to next provider on any failure.
 async function routeChat({ messages: rawMessages, mode, config, fetchFn = fetch, timeoutMs = 60000 }) {
   const messages = sanitizeMessages(rawMessages);
-  const order = orderFor(messages, mode);
+  const order = orderFor(messages, mode, config);
   const attempts = [];
   for (const id of order) {
     const c = config[id];
-    if (!c?.key) { attempts.push({ id, skipped: 'no key' }); continue; }
+    const credential = id === 'echo' ? c?.cookie : c?.key;
+    if (!credential) { attempts.push({ id, skipped: id === 'echo' ? 'not signed in' : 'no key' }); continue; }
     const model = c.model || PROVIDERS[id].defaultModel;
     try {
       const timed = (u, o) => fetchFn(u, { ...o, signal: AbortSignal.timeout(timeoutMs) });
-      const text = await callProvider(id, c.key, model, messages, timed);
+      const text = await callProvider(id, credential, model, messages, timed);
       return { text, provider: id, providerLabel: PROVIDERS[id].label, model,
         switched: attempts.some(a => a.error), attempts };
     } catch (e) { attempts.push({ id, error: e.message, status: e.status || null }); }
   }
-  const configured = order.some(id => config[id]?.key);
+  const configured = order.some(id => id === 'echo' ? config[id]?.cookie : config[id]?.key);
   const err = new Error(configured
-    ? 'All free providers failed or hit their free limits. Details: ' + attempts.filter(a => a.error).map(a => friendlyError(a.id,{message:a.error,status:a.status})).join(' | ')
-    : 'No API keys added yet. Open Settings and add at least one free key (Groq or Gemini).');
+    ? 'All providers failed or hit their limits. Details: ' + attempts.filter(a => a.error).map(a => friendlyError(a.id,{message:a.error,status:a.status})).join(' | ')
+    : 'Sign in with Echo in Settings (no keys needed), or add at least one free key (Groq or Gemini).');
   err.attempts = attempts; throw err;
 }
 
 function friendlyError(id,e){
   const s=e.status||0, m=String(e.message||e);
+  if(id==='echo') return m.slice(0,300);
   if(s===401||s===403) return PROVIDERS[id].label+' key was rejected — check you pasted the whole key (Settings → Test).';
   if(s===429) return PROVIDERS[id].label+' free limit hit for now.';
   if(s===404||/model/i.test(m)) return PROVIDERS[id].label+' model not found — reset the model box to the default in Settings.';
@@ -136,5 +149,5 @@ async function transcribeGroq(key, audio, mime = 'audio/webm', fetchFn = fetch, 
   if (!text) throw new Error("I didn't catch that — try again a bit closer to the mic.");
   return text;
 }
-module.exports = { PROVIDERS, isCodingTask, orderFor, assertFreeModel, routeChat, testProvider, friendlyError, sanitizeMessages, transcribeGroq, WHISPER_MODEL };
+module.exports = { PROVIDERS, KEY_PROVIDERS, isCodingTask, orderFor, assertFreeModel, routeChat, testProvider, friendlyError, sanitizeMessages, transcribeGroq, WHISPER_MODEL };
 

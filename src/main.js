@@ -1,6 +1,7 @@
 const { app, BrowserWindow, ipcMain, safeStorage, shell, dialog, session } = require('electron');
 const fs = require('fs'); const path = require('path');
-const { routeChat, testProvider, transcribeGroq, PROVIDERS } = require('./router');
+const { routeChat, testProvider, transcribeGroq, PROVIDERS, KEY_PROVIDERS } = require('./router');
+const { echoLogin, echoLogin2fa, echoLogout, ECHO_CAPS } = require('./echo');
 const { withLiveContext } = require('./clock');
 const { setupUpdater } = require('./updater');
 let mainWin = null, updater = null;
@@ -8,21 +9,31 @@ const cfgPath = () => path.join(app.getPath('userData'), 'wave-config.json');
 function loadConfig() {
   try {
     const raw = JSON.parse(fs.readFileSync(cfgPath(), 'utf8')); const out = {};
-    for (const id of Object.keys(PROVIDERS)) {
+    for (const id of KEY_PROVIDERS) {
       const e = raw[id] || {}; let key = '';
       if (e.keyEnc && safeStorage.isEncryptionAvailable())
         try { key = safeStorage.decryptString(Buffer.from(e.keyEnc, 'base64')); } catch {}
       out[id] = { key, model: e.model || PROVIDERS[id].defaultModel };
-    } return out;
-  } catch { return Object.fromEntries(Object.entries(PROVIDERS).map(([id, p]) => [id, { key: '', model: p.defaultModel }])); }
+    }
+    // Echo session cookie only (never the password), encrypted like keys.
+    let cookie = '';
+    if (raw.echo?.cookieEnc && safeStorage.isEncryptionAvailable())
+      try { cookie = safeStorage.decryptString(Buffer.from(raw.echo.cookieEnc, 'base64')); } catch {}
+    out.echo = { cookie, username: raw.echo?.username || '', enabled: raw.echo?.enabled !== false };
+    return out;
+  } catch { return { ...Object.fromEntries(KEY_PROVIDERS.map(id => [id, { key: '', model: PROVIDERS[id].defaultModel }])),
+    echo: { cookie: '', username: '', enabled: true } }; }
 }
 function saveConfig(cfg) {
   const raw = {};
-  for (const id of Object.keys(PROVIDERS)) {
+  for (const id of KEY_PROVIDERS) {
     const e = cfg[id] || {};
     raw[id] = { model: e.model || PROVIDERS[id].defaultModel,
       keyEnc: e.key && safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(e.key).toString('base64') : '' };
   }
+  raw.echo = { username: cfg.echo?.username || '', enabled: cfg.echo?.enabled !== false,
+    cookieEnc: cfg.echo?.cookie && safeStorage.isEncryptionAvailable()
+      ? safeStorage.encryptString(cfg.echo.cookie).toString('base64') : '' };
   fs.writeFileSync(cfgPath(), JSON.stringify(raw, null, 2));
 }
 if(!app.requestSingleInstanceLock()) app.quit();
@@ -43,13 +54,46 @@ app.whenReady().then(() => {
   updater = setupUpdater({ app, dialog, getWindow: () => mainWin });
   win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
 });
-ipcMain.handle('config:get', () => { // keys never sent back, only presence
+ipcMain.handle('config:get', () => { // keys/cookie never sent back, only presence
   const c = loadConfig();
-  return Object.fromEntries(Object.entries(c).map(([id, e]) => [id, { hasKey: !!e.key, model: e.model }]));
+  const out = Object.fromEntries(KEY_PROVIDERS.map(id => [id, { hasKey: !!c[id].key, model: c[id].model }]));
+  out.echo = { signedIn: !!c.echo.cookie, username: c.echo.username, enabled: c.echo.enabled, caps: ECHO_CAPS };
+  return out;
+});
+let pendingEchoChallenge = ''; // 2FA challenge stays in main, never in renderer storage
+ipcMain.handle('echo:login', async (_e, { username, password }) => {
+  try {
+    const r = await echoLogin(username, password,
+      (u, o) => fetch(u, { ...o, signal: AbortSignal.timeout(20000) }));
+    if (r.twoFactorRequired) { pendingEchoChallenge = r.challengeToken;
+      return { ok: false, twoFactorRequired: true, message: 'Enter your authenticator / recovery code.' }; }
+    const c = loadConfig(); c.echo = { cookie: r.cookie, username: r.user.username || String(username).trim(), enabled: true };
+    saveConfig(c);
+    return { ok: true, username: c.echo.username, message: 'Signed in to Echo as ' + c.echo.username + ' ✓ Wave works now, no keys needed (Echo caps apply).' };
+  } catch (e) { return { ok: false, message: e.message }; }
+});
+ipcMain.handle('echo:2fa', async (_e, { code }) => {
+  try {
+    if (!pendingEchoChallenge) return { ok: false, message: 'That sign-in expired. Sign in again.' };
+    const r = await echoLogin2fa(pendingEchoChallenge, code,
+      (u, o) => fetch(u, { ...o, signal: AbortSignal.timeout(20000) }));
+    pendingEchoChallenge = '';
+    const c = loadConfig(); c.echo = { cookie: r.cookie, username: r.user.username || c.echo.username, enabled: true };
+    saveConfig(c);
+    return { ok: true, username: c.echo.username, message: 'Signed in to Echo ✓ Wave works now, no keys needed (Echo caps apply).' };
+  } catch (e) { return { ok: false, message: e.message }; }
+});
+ipcMain.handle('echo:logout', async () => {
+  const c = loadConfig(); await echoLogout(c.echo.cookie);
+  c.echo = { cookie: '', username: '', enabled: true }; pendingEchoChallenge = ''; saveConfig(c);
+  return { ok: true, message: 'Signed out of Echo on this PC.' };
+});
+ipcMain.handle('echo:setEnabled', (_e, { enabled }) => {
+  const c = loadConfig(); c.echo.enabled = !!enabled; saveConfig(c); return { ok: true, enabled: c.echo.enabled };
 });
 ipcMain.handle('config:set', (_e, incoming) => {
   const c = loadConfig();
-  for (const id of Object.keys(PROVIDERS)) {
+  for (const id of KEY_PROVIDERS) {
     if (incoming[id]?.model) c[id].model = String(incoming[id].model).trim();
     if (typeof incoming[id]?.key === 'string' && incoming[id].key.trim()) c[id].key = incoming[id].key.trim();
     if (incoming[id]?.clearKey) c[id].key = '';
@@ -66,7 +110,7 @@ ipcMain.handle('config:test', async (_e,{id,key,model})=>{
   return testProvider(id,(key&&key.trim())||saved.key,model||saved.model);
 });
 ipcMain.handle('app:version',()=>app.getVersion());
-ipcMain.handle('open', (_e, url) => { if (/^https:\/\/(console\.groq\.com|aistudio\.google\.com|openrouter\.ai|github\.com)\//.test(url)) shell.openExternal(url); });
+ipcMain.handle('open', (_e, url) => { if (/^https:\/\/(console\.groq\.com|aistudio\.google\.com|openrouter\.ai|github\.com|echochatuk\.pages\.dev)\//.test(url)) shell.openExternal(url); });
 ipcMain.handle('update:check', async () => {
   if (!updater?.enabled) return { ok: false, message: 'Auto-update only works in the installed version (not the portable zip).' };
   updater.check(); return { ok: true, message: 'Checking for updates…' };
